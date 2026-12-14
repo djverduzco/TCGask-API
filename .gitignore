@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Entornos virtuales
+.venv/
+venv/
+
+# Secretos y configuración local (solo se sube .env.example)
+.env
+.env.*
+!.env.example
+
+# Bases de datos locales (SQLite)
+*.db
+*.sqlite3
+
+# Pruebas y herramientas
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Editores y sistema operativo
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Archivos temporales, registros y comprimidos
+*.log
+*.tmp
+*.tar.gz
+*.zip

@@ -1,0 +1,30 @@
+# API y servidor
+fastapi
+uvicorn[standard]
+pydantic
+pydantic-settings
+python-multipart
+
+# Llamadas HTTP (gateway a servicios y a TCGdex)
+httpx
+
+# Base de datos y ORM (Etapa 4)
+sqlalchemy[asyncio]
+alembic
+asyncpg
+psycopg[binary]
+aiosqlite
+
+# Caché y límite de solicitudes
+redis
+
+# OCR e imagen
+opencv-python-headless
+pytesseract
+pillow
+numpy
+
+# Pruebas
+pytest
+pytest-asyncio
+respx
