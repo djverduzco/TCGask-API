@@ -1,0 +1,1130 @@
+{
+  "info": {
+    "_postman_id": "9396db6d-ed13-54ab-9f82-a26fedb030d1",
+    "name": "TCGask API",
+    "description": "Pruebas de TCGask API v1. Ejecute primero '2. Clientes y llaves > Registrar cliente': guarda la llave en {{apiKey}} para el resto de la colección. Para el escaneo elija una imagen en el campo image.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "1. Estado",
+      "item": [
+        {
+          "name": "Health",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Código 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Incluye servicios', () => pm.expect(pm.response.json().services).to.include.keys('auth','catalog','prices','ocr'));",
+                  "pm.test('Gateway responde en menos de 500 ms', () => pm.expect(pm.response.responseTime).to.be.below(500));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health"
+              ],
+              "query": []
+            },
+            "description": "Estado del gateway y de cada microservicio. No requiere llave."
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Clientes y llaves",
+      "item": [
+        {
+          "name": "Registrar cliente",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Código 201', () => pm.response.to.have.status(201));",
+                  "const b = pm.response.json();",
+                  "pm.test('Devuelve llave tcg_', () => pm.expect(b.api_key).to.match(/^tcg_/));",
+                  "pm.collectionVariables.set('apiKey', b.api_key);",
+                  "pm.collectionVariables.set('clientId', b.client_id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/clients",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "clients"
+              ],
+              "query": []
+            },
+            "description": "Registra un cliente y guarda la llave devuelta en la variable apiKey (se muestra una sola vez).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Cliente Postman\",\n  \"email\": \"postman@ejemplo.com\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Crear llave adicional",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Código 201', () => pm.response.to.have.status(201));",
+                  "pm.test('Trae X-Request-ID', () => pm.response.to.have.header('X-Request-ID'));",
+                  "pm.test('Trae encabezados de límite', () => pm.response.to.have.header('X-RateLimit-Remaining'));",
+                  "const b = pm.response.json();",
+                  "pm.collectionVariables.set('extraKey', b.api_key);",
+                  "pm.collectionVariables.set('keyId', b.key_id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{apiKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api-keys",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api-keys"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"llave-postman\",\n  \"expires_in_days\": 30\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Listar llaves",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Código 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Nunca muestra el valor de la llave', () => pm.response.json().results.forEach(k => pm.expect(k).to.not.have.property('api_key')));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api-keys",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api-keys"
+              ],
+              "query": []
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Revocar llave",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Código 204', () => pm.response.to.have.status(204));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api-keys/{{keyId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api-keys",
+                "{{keyId}}"
+              ],
+              "query": []
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Usar llave revocada (401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Código 401', () => pm.response.to.have.status(401));",
+                  "pm.test('Error con formato estándar', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b).to.have.property('error');",
+                  "  pm.expect(b.error).to.have.all.keys('code', 'message');",
+                  "});",
+                  "pm.test('code = unauthorized', () => pm.expect(pm.response.json().error.code).to.eql('unauthorized'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{extraKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/sets",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "sets"
+              ],
+              "query": []
+            },
+            "description": "La revocación invalida la caché del gateway, así que la llave deja de servir de inmediato."
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Cartas",
+      "item": [
+        {
+          "name": "Buscar por nombre",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Código 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Respuesta paginada', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b).to.include.keys('page', 'limit', 'total', 'results');",
+                  "  pm.expect(b.results).to.be.an('array');",
+                  "  pm.expect(b.results.length).to.be.at.most(b.limit);",
+                  "});",
+                  "pm.test('Trae X-Request-ID', () => pm.response.to.have.header('X-Request-ID'));",
+                  "pm.test('Trae encabezados de límite', () => pm.response.to.have.header('X-RateLimit-Remaining'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/cards?name=charizard&lang=en&page=1&limit=5",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "cards"
+              ],
+              "query": [
+                {
+                  "key": "name",
+                  "value": "charizard"
+                },
+                {
+                  "key": "lang",
+                  "value": "en"
+                },
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "5"
+                }
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Buscar por nombre y número",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Código 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Respuesta paginada', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b).to.include.keys('page', 'limit', 'total', 'results');",
+                  "  pm.expect(b.results).to.be.an('array');",
+                  "  pm.expect(b.results.length).to.be.at.most(b.limit);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/cards?name=charizard&number=4/102&lang=en",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "cards"
+              ],
+              "query": [
+                {
+                  "key": "name",
+                  "value": "charizard"
+                },
+                {
+                  "key": "number",
+                  "value": "4/102"
+                },
+                {
+                  "key": "lang",
+                  "value": "en"
+                }
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Buscar dentro de una expansión",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Código 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Respuesta paginada', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b).to.include.keys('page', 'limit', 'total', 'results');",
+                  "  pm.expect(b.results).to.be.an('array');",
+                  "  pm.expect(b.results.length).to.be.at.most(b.limit);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/cards?set={{setId}}&name=char&lang=en",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "cards"
+              ],
+              "query": [
+                {
+                  "key": "set",
+                  "value": "{{setId}}"
+                },
+                {
+                  "key": "name",
+                  "value": "char"
+                },
+                {
+                  "key": "lang",
+                  "value": "en"
+                }
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Detalle de carta",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Código 200', () => pm.response.to.have.status(200));",
+                  "const b = pm.response.json();",
+                  "pm.test('Campos del modelo', () => pm.expect(b).to.include.keys('id','name','set','number','hp','rarity','attacks','weakness','resistance','retreat_cost','stale'));",
+                  "pm.test('Id correcto', () => pm.expect(b.id).to.eql(pm.collectionVariables.get('cardId')));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/cards/{{cardId}}?lang=en",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "cards",
+                "{{cardId}}"
+              ],
+              "query": [
+                {
+                  "key": "lang",
+                  "value": "en"
+                }
+              ]
+            },
+            "description": ""
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Expansiones",
+      "item": [
+        {
+          "name": "Listar expansiones",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Código 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Respuesta paginada', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b).to.include.keys('page', 'limit', 'total', 'results');",
+                  "  pm.expect(b.results).to.be.an('array');",
+                  "  pm.expect(b.results.length).to.be.at.most(b.limit);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/sets?lang=en&limit=10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "sets"
+              ],
+              "query": [
+                {
+                  "key": "lang",
+                  "value": "en"
+                },
+                {
+                  "key": "limit",
+                  "value": "10"
+                }
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Detalle de expansión",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Código 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Tiene nombre y serie', () => pm.expect(pm.response.json()).to.include.keys('name','serie','card_count'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/sets/{{setId}}?lang=en",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "sets",
+                "{{setId}}"
+              ],
+              "query": [
+                {
+                  "key": "lang",
+                  "value": "en"
+                }
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Cartas de una expansión",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Código 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Respuesta paginada', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b).to.include.keys('page', 'limit', 'total', 'results');",
+                  "  pm.expect(b.results).to.be.an('array');",
+                  "  pm.expect(b.results.length).to.be.at.most(b.limit);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/sets/{{setId}}/cards?lang=en&limit=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "sets",
+                "{{setId}}",
+                "cards"
+              ],
+              "query": [
+                {
+                  "key": "lang",
+                  "value": "en"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": ""
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Precios",
+      "item": [
+        {
+          "name": "Precios de carta",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Código 200', () => pm.response.to.have.status(200));",
+                  "const b = pm.response.json();",
+                  "pm.test('Fuente y frescura', () => { pm.expect(b.source).to.eql('TCGdex'); pm.expect(b.stale).to.be.a('boolean'); });",
+                  "pm.test('Monedas ISO 4217', () => b.markets.forEach(m => pm.expect(['USD','EUR']).to.include(m.currency)));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/cards/{{cardId}}/prices",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "cards",
+                "{{cardId}}",
+                "prices"
+              ],
+              "query": []
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Precios solo de Cardmarket",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Código 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Solo cardmarket', () => pm.response.json().markets.forEach(m => pm.expect(m.market).to.eql('cardmarket')));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/cards/{{cardId}}/prices?market=cardmarket",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "cards",
+                "{{cardId}}",
+                "prices"
+              ],
+              "query": [
+                {
+                  "key": "market",
+                  "value": "cardmarket"
+                }
+              ]
+            },
+            "description": ""
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Escaneo (OCR)",
+      "item": [
+        {
+          "name": "Escanear carta",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Código 200', () => pm.response.to.have.status(200));",
+                  "const b = pm.response.json();",
+                  "const card = b.card || {};",
+                  "const rec = b.recognition || {};",
+                  "pm.test('Trae carta con id y nombre', () => { pm.expect(card.id).to.be.a('string').and.not.empty; pm.expect(card.name).to.be.a('string').and.not.empty; });",
+                  "pm.test('Trae precios con al menos un mercado', () => { pm.expect(b.prices, b.notice).to.be.an('object'); pm.expect(b.prices.markets).to.be.an('array').that.is.not.empty; });",
+                  "pm.test('Se detectó el contorno de la carta', () => pm.expect(rec.card_detected).to.be.true);",
+                  "pm.test('El nombre leído coincide con la carta', () => pm.expect(rec.name_exact).to.be.true);",
+                  "pm.test('Identifica la carta esperada (regresión)', () => pm.expect(card.id).to.eql(pm.collectionVariables.get('scanExpectedId')));",
+                  "pm.test('Cada ataque tiene nombre', () => (card.attacks || []).forEach((a, i) => pm.expect(a.name, `ataque ${i}`).to.be.a('string').and.not.empty));",
+                  "pm.test('Confianza >= 0.80', () => pm.expect(rec.confidence).to.be.at.least(0.8));",
+                  "if (rec.number_verified === false) { console.warn(`Número no verificado: leído ${rec.detected_number}, carta ${card.number}`); }",
+                  "const ms = pm.response.responseTime;",
+                  "if (b.timings) { console.log('Tiempos por etapa (ms):', JSON.stringify(b.timings), 'total:', ms); }",
+                  "if (ms > 5000) { console.warn(`Escaneo lento: ${ms} ms`); }",
+                  "pm.test('Responde en menos de 30 s', () => pm.expect(ms).to.be.below(30000));",
+                  "pm.test('Estructura de cada mercado', () => ((b.prices || {}).markets || []).forEach(m => pm.expect(m).to.include.keys('market', 'currency', 'variant')));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/cards/scan",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "cards",
+                "scan"
+              ],
+              "query": []
+            },
+            "description": "Prueba de regresión con una foto fija. En Body > form-data, en el campo image elija siempre la misma foto (JPEG, PNG o WebP, máx. 5 MB) y ponga en la variable scanExpectedId el id de esa carta.",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "image",
+                  "type": "file",
+                  "src": []
+                },
+                {
+                  "key": "lang",
+                  "value": "es",
+                  "type": "text"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. Errores esperados",
+      "item": [
+        {
+          "name": "Sin llave (401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Código 401', () => pm.response.to.have.status(401));",
+                  "pm.test('Error con formato estándar', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b).to.have.property('error');",
+                  "  pm.expect(b.error).to.have.all.keys('code', 'message');",
+                  "});",
+                  "pm.test('code = unauthorized', () => pm.expect(pm.response.json().error.code).to.eql('unauthorized'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/cards?name=pikachu",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "cards"
+              ],
+              "query": [
+                {
+                  "key": "name",
+                  "value": "pikachu"
+                }
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Llave inválida (401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Código 401', () => pm.response.to.have.status(401));",
+                  "pm.test('Error con formato estándar', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b).to.have.property('error');",
+                  "  pm.expect(b.error).to.have.all.keys('code', 'message');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "tcg_llave_falsa"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/cards?name=pikachu",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "cards"
+              ],
+              "query": [
+                {
+                  "key": "name",
+                  "value": "pikachu"
+                }
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Límite fuera de rango (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Código 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Error con formato estándar', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b).to.have.property('error');",
+                  "  pm.expect(b.error).to.have.all.keys('code', 'message');",
+                  "});",
+                  "pm.test('code = invalid_request', () => pm.expect(pm.response.json().error.code).to.eql('invalid_request'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/cards?name=pikachu&limit=500",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "cards"
+              ],
+              "query": [
+                {
+                  "key": "name",
+                  "value": "pikachu"
+                },
+                {
+                  "key": "limit",
+                  "value": "500"
+                }
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Búsqueda sin filtros (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Código 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Error con formato estándar', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b).to.have.property('error');",
+                  "  pm.expect(b.error).to.have.all.keys('code', 'message');",
+                  "});",
+                  "pm.test('code = invalid_request', () => pm.expect(pm.response.json().error.code).to.eql('invalid_request'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/cards",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "cards"
+              ],
+              "query": []
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Carta inexistente (404)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Código 404', () => pm.response.to.have.status(404));",
+                  "pm.test('Error con formato estándar', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b).to.have.property('error');",
+                  "  pm.expect(b.error).to.have.all.keys('code', 'message');",
+                  "});",
+                  "pm.test('code = card_not_found', () => pm.expect(pm.response.json().error.code).to.eql('card_not_found'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/cards/noexiste-999?lang=en",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "cards",
+                "noexiste-999"
+              ],
+              "query": [
+                {
+                  "key": "lang",
+                  "value": "en"
+                }
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Mercado inválido (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Código 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Error con formato estándar', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b).to.have.property('error');",
+                  "  pm.expect(b.error).to.have.all.keys('code', 'message');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/cards/{{cardId}}/prices?market=ebay",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "cards",
+                "{{cardId}}",
+                "prices"
+              ],
+              "query": [
+                {
+                  "key": "market",
+                  "value": "ebay"
+                }
+              ]
+            },
+            "description": ""
+          }
+        },
+        {
+          "name": "Escaneo sin imagen (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Código 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Error con formato estándar', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b).to.have.property('error');",
+                  "  pm.expect(b.error).to.have.all.keys('code', 'message');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/cards/scan",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "cards",
+                "scan"
+              ],
+              "query": []
+            },
+            "description": "",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "lang",
+                  "value": "es",
+                  "type": "text"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8240/api/v1"
+    },
+    {
+      "key": "apiKey",
+      "value": ""
+    },
+    {
+      "key": "clientId",
+      "value": ""
+    },
+    {
+      "key": "extraKey",
+      "value": ""
+    },
+    {
+      "key": "keyId",
+      "value": ""
+    },
+    {
+      "key": "cardId",
+      "value": "base1-4"
+    },
+    {
+      "key": "setId",
+      "value": "base1"
+    },
+    {
+      "key": "scanExpectedId",
+      "value": "dp1-1"
+    }
+  ]
+}

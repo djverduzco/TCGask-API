@@ -1,0 +1,87 @@
+# Despliegue en Docker Swarm (2 réplicas por microservicio, RNF-E3-04).
+#   docker swarm init
+#   docker compose build                      # construye las imágenes tcgask/*
+#   echo "CLAVE_SEGURA" | docker secret create pg_password -
+#   docker stack deploy -c deploy/docker-stack.yml tcgask
+#   docker compose run --rm migrate           # o: docker service create ... alembic upgrade head
+#
+# El balanceo entre réplicas lo hace la VIP de Swarm en la red overlay "backend".
+
+x-replicated: &replicated
+  replicas: 2
+  restart_policy: { condition: on-failure, delay: 5s, max_attempts: 5 }
+  update_config: { parallelism: 1, delay: 10s, order: start-first, failure_action: rollback }
+
+x-service-env: &service-env
+  REDIS_URL: redis://redis:6379/0
+  # Cambie la contraseña o use un secreto de Swarm; no la deje en el repositorio.
+  DATABASE_URL: postgresql+asyncpg://tcgask:${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD}@postgres:5432/tcgask
+  TCGDEX_BASE_URL: https://api.tcgdex.net/v2
+
+services:
+  gateway:
+    image: tcgask/gateway:latest
+    ports: ["8240:8000"]  # 8240 en el equipo -> 8000 dentro del contenedor
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      AUTH_URL: http://auth:8000
+      CATALOG_URL: http://catalog:8000
+      PRICES_URL: http://prices:8000
+      OCR_URL: http://ocr:8000
+      CLIENT_IP_HEADER: ${CLIENT_IP_HEADER:-}  # CF-Connecting-IP detrás de Cloudflare Tunnel
+      REGISTRATIONS_PER_HOUR: ${REGISTRATIONS_PER_HOUR:-10}
+    networks: [public, backend]
+    deploy: *replicated
+
+  auth:
+    image: tcgask/auth:latest
+    environment: *service-env
+    networks: [backend]
+    deploy: *replicated
+
+  catalog:
+    image: tcgask/catalog:latest
+    environment: *service-env
+    networks: [backend]
+    deploy: *replicated
+
+  prices:
+    image: tcgask/prices:latest
+    environment: *service-env
+    networks: [backend]
+    deploy: *replicated
+
+  ocr:
+    image: tcgask/ocr:latest
+    environment:
+      CATALOG_URL: http://catalog:8000
+      PRICES_URL: http://prices:8000
+    networks: [backend]
+    deploy:
+      <<: *replicated
+      resources: { limits: { cpus: "1.0", memory: 512M } }
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: tcgask
+      POSTGRES_USER: tcgask
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [backend]
+    deploy: { replicas: 1, placement: { constraints: ["node.role == manager"] } }
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru", "--save", ""]
+    networks: [backend]
+    deploy: { replicas: 1 }
+
+networks:
+  public:
+    driver: overlay
+  backend:
+    driver: overlay
+
+volumes:
+  pgdata:
