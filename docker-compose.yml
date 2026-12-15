@@ -1,0 +1,90 @@
+# Entorno local: docker compose up --build
+# Solo el gateway se publica (puerto 8240 del equipo). Los demás servicios quedan en la red interna.
+
+x-service-env: &service-env
+  REDIS_URL: redis://redis:6379/0
+  DATABASE_URL: postgresql+asyncpg://tcgask:${POSTGRES_PASSWORD:-tcgask}@postgres:5432/tcgask
+  TCGDEX_BASE_URL: https://api.tcgdex.net/v2
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+services:
+  gateway:
+    build: { context: ., dockerfile: docker/Dockerfile, args: { SERVICE_MODULE: gateway } }
+    image: tcgask/gateway:latest
+    # 8240 en el equipo -> 8000 en el contenedor. Con Cloudflare Tunnel en el mismo servidor use
+    # GATEWAY_BIND=127.0.0.1 para que el puerto no quede abierto a internet.
+    ports: ["${GATEWAY_BIND:-0.0.0.0}:8240:8000"]
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      AUTH_URL: http://auth:8000
+      CATALOG_URL: http://catalog:8000
+      PRICES_URL: http://prices:8000
+      OCR_URL: http://ocr:8000
+      CLIENT_IP_HEADER: ${CLIENT_IP_HEADER:-}  # CF-Connecting-IP detrás de Cloudflare Tunnel
+      REGISTRATIONS_PER_HOUR: ${REGISTRATIONS_PER_HOUR:-10}
+    depends_on: [auth, catalog, prices, ocr, redis]
+
+  auth:
+    build: { context: ., dockerfile: docker/Dockerfile, args: { SERVICE_MODULE: auth_service } }
+    image: tcgask/auth:latest
+    environment: *service-env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_started }
+
+  catalog:
+    build: { context: ., dockerfile: docker/Dockerfile, args: { SERVICE_MODULE: catalog_service } }
+    image: tcgask/catalog:latest
+    environment: *service-env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  prices:
+    build: { context: ., dockerfile: docker/Dockerfile, args: { SERVICE_MODULE: prices_service } }
+    image: tcgask/prices:latest
+    environment: *service-env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  ocr:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      args: { SERVICE_MODULE: ocr_service, WITH_TESSERACT: "true" }
+    image: tcgask/ocr:latest
+    environment:
+      CATALOG_URL: http://catalog:8000
+      PRICES_URL: http://prices:8000
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+  # Aplica las migraciones de Alembic una vez y termina.
+  migrate:
+    image: tcgask/auth:latest
+    build: { context: ., dockerfile: docker/Dockerfile, args: { SERVICE_MODULE: auth_service } }
+    command: ["alembic", "-c", "/app/alembic.ini", "upgrade", "head"]
+    working_dir: /app
+    environment:
+      DATABASE_URL: postgresql+asyncpg://tcgask:${POSTGRES_PASSWORD:-tcgask}@postgres:5432/tcgask
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: tcgask
+      POSTGRES_USER: tcgask
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tcgask}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tcgask -d tcgask"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru", "--save", ""]
+
+volumes:
+  pgdata:
