@@ -1,0 +1,284 @@
+import io
+
+import cv2
+import httpx
+import numpy as np
+import pytest
+import respx
+from fastapi.testclient import TestClient
+
+from ocr_service.config import Settings
+from ocr_service.main import create_app
+from ocr_service.vision.detector import CARD_H, CARD_W, extract_card
+from ocr_service.vision.image_io import detect_format
+from ocr_service.services.scan import final_confidence, local_number
+from ocr_service.vision.reader import Recognition, choose_name, clean_name, parse_number, pick_name
+
+CAT = "http://catalog.test"
+PRI = "http://prices.test"
+
+
+class FakeReader:
+    def __init__(self, rec: Recognition) -> None:
+        self.rec = rec
+
+    def read(self, image):
+        return self.rec
+
+
+def png_bytes(w=300, h=420) -> bytes:
+    img = np.full((h, w, 3), 255, dtype=np.uint8)
+    ok, buf = cv2.imencode(".png", img)
+    assert ok
+    return buf.tobytes()
+
+
+def make_client(rec: Recognition):
+    settings = Settings(catalog_url=CAT, prices_url=PRI)
+    return TestClient(create_app(settings, reader=FakeReader(rec)))
+
+
+GOOD = Recognition(name="Charizard", number="4/102", confidence=0.93, card_detected=True)
+
+
+def post(client, data: bytes, filename="carta.png"):
+    return client.post(
+        "/api/v1/cards/scan",
+        files={"image": (filename, io.BytesIO(data), "image/png")},
+        headers={"X-Cliente-ID": "cli_test"},
+    )
+
+
+def test_detect_format():
+    assert detect_format(png_bytes()) == "png"
+    assert detect_format(b"\xff\xd8\xff\xe0rest") == "jpeg"
+    assert detect_format(b"RIFF\x00\x00\x00\x00WEBPVP8 ") == "webp"
+    assert detect_format(b"GIF89a") is None
+
+
+def test_parse_helpers():
+    assert parse_number("Illus. Arita 4/102 ★") == "4/102"
+    assert parse_number("nada") is None
+    assert clean_name("Charizard 120 PS") == "Charizard"
+
+
+def test_pick_name_ignores_noise():
+    assert pick_name([("ee", 0.47), ("Dialga", 0.92), ("ke", 0.35)]) == ("Dialga", 0.92)
+    assert pick_name([("BÁSICO", 0.9), ("‘Pikachu", 0.8)]) == ("Pikachu", 0.8)
+    name, _ = pick_name([("Charizard", 0.9), ("ex", 0.85), ("PS", 0.9)])
+    assert name == "Charizard ex"
+
+
+def test_confidence_formula():
+    assert local_number("095/132") == "95"
+    assert final_confidence(0.92, True) == 0.99
+    assert final_confidence(0.44, False, name_exact=True) == 0.86  # foto borrosa, nombre exacto
+    assert final_confidence(0.40, False) == 0.64  # lectura parcial y dudosa: no pasa 0.70
+    assert final_confidence(0.86, False) == 0.92
+
+
+def test_choose_name_votes_and_merges_truncated_reads():
+    reads = [("Dialga", 0.48), ("Dialga", 0.63), ("Dial", 0.86), ("Dialga", 0.52), ("Dial", 0.62)]
+    name, conf = choose_name(reads)
+    assert name == "Dialga"
+    assert conf > 0.63
+
+
+def test_extract_card_finds_contour():
+    canvas = np.zeros((1000, 800, 3), dtype=np.uint8)
+    cv2.rectangle(canvas, (150, 100), (650, 800), (255, 255, 255), thickness=-1)
+    card, detected = extract_card(canvas)
+    assert detected is True
+    assert card.shape[:2] == (CARD_H, CARD_W)
+
+
+def test_rejects_non_image():
+    with make_client(GOOD) as c:
+        resp = post(c, b"GIF89a esto no es una imagen permitida", "x.gif")
+    assert resp.status_code == 400
+    assert resp.json()["error"]["code"] == "invalid_image"
+
+
+def test_rejects_large_image():
+    big = b"\x89PNG\r\n\x1a\n" + b"0" * (5 * 1024 * 1024 + 10)
+    with make_client(GOOD) as c:
+        resp = post(c, big)
+    assert resp.status_code == 413
+    assert resp.json()["error"]["code"] == "image_too_large"
+
+
+def test_low_confidence_is_422():
+    low = Recognition(name="Chari", number=None, confidence=0.20, card_detected=False)
+    with make_client(low) as c:
+        resp = post(c, png_bytes())
+    assert resp.status_code == 422
+    assert resp.json()["error"]["code"] == "low_confidence"
+
+
+@respx.mock
+def test_successful_scan_returns_card_and_prices():
+    respx.get(f"{CAT}/api/v1/cards").mock(
+        return_value=httpx.Response(200, json={"page": 1, "limit": 10, "total": 1, "results": [{"id": "base1-4"}]})
+    )
+    respx.get(f"{CAT}/api/v1/cards/base1-4").mock(
+        return_value=httpx.Response(200, json={"id": "base1-4", "name": "Charizard", "number": "4/102"})
+    )
+    respx.get(f"{PRI}/api/v1/cards/base1-4/prices").mock(
+        return_value=httpx.Response(200, json={"card_id": "base1-4", "stale": False, "markets": [{"market": "tcgplayer"}]})
+    )
+    with make_client(GOOD) as c:
+        resp = post(c, png_bytes())
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["card"]["id"] == "base1-4"
+    assert body["prices"]["markets"][0]["market"] == "tcgplayer"
+    # 1 - (1 - 0.93) x (1 - 0.90): OCR y número verificado en el catálogo
+    assert body["recognition"]["confidence"] == 0.99
+    assert body["recognition"]["number_verified"] is True
+
+
+@respx.mock
+def test_scan_card_not_found():
+    respx.get(f"{CAT}/api/v1/cards").mock(
+        return_value=httpx.Response(200, json={"page": 1, "limit": 10, "total": 0, "results": []})
+    )
+    with make_client(GOOD) as c:
+        resp = post(c, png_bytes())
+    assert resp.status_code == 404
+    assert resp.json()["error"]["code"] == "card_not_found"
+
+
+@respx.mock
+def test_scan_without_prices_returns_null_and_notice():
+    respx.get(f"{CAT}/api/v1/cards").mock(
+        return_value=httpx.Response(200, json={"results": [{"id": "base1-4"}]})
+    )
+    respx.get(f"{CAT}/api/v1/cards/base1-4").mock(return_value=httpx.Response(200, json={"id": "base1-4"}))
+    respx.get(f"{PRI}/api/v1/cards/base1-4/prices").mock(return_value=httpx.Response(503))
+    with make_client(GOOD) as c:
+        body = post(c, png_bytes()).json()
+    assert body.get("prices") is None
+    assert body["notice"]
+
+
+@pytest.mark.skipif(not __import__("shutil").which("tesseract"), reason="Tesseract no está instalado")
+def test_real_tesseract_runs():
+    from ocr_service.vision.reader import TesseractReader
+
+    img = np.full((880, 630, 3), 255, dtype=np.uint8)
+    cv2.putText(img, "Pikachu", (40, 65), cv2.FONT_HERSHEY_SIMPLEX, 1.6, (0, 0, 0), 3)
+    rec = TesseractReader("eng").read(img)
+    assert rec.name and "Pikachu" in rec.name
+
+
+@respx.mock
+def test_scan_catalog_failure_is_502_not_404():
+    respx.get(f"{CAT}/api/v1/cards").mock(
+        return_value=httpx.Response(502, json={"error": {"code": "upstream_error", "message": "x"}})
+    )
+    with make_client(GOOD) as c:
+        resp = post(c, png_bytes())
+    assert resp.status_code == 502
+
+
+@respx.mock
+def test_name_only_match_with_weak_ocr_is_422():
+    weak = Recognition(name="Dial", number="095/132", confidence=0.40, card_detected=True)
+    respx.get(f"{CAT}/api/v1/cards", params={"number": "095/132"}).mock(
+        return_value=httpx.Response(200, json={"results": []})
+    )
+    respx.get(f"{CAT}/api/v1/cards").mock(
+        return_value=httpx.Response(200, json={"results": [{"id": "x-1", "number": "7"}]})
+    )
+    respx.get(f"{CAT}/api/v1/cards/x-1").mock(return_value=httpx.Response(200, json={"id": "x-1"}))
+    with make_client(weak) as c:
+        resp = post(c, png_bytes())
+    assert resp.status_code == 422  # 1 - 0.60 x 0.60 = 0.64 < 0.70 (nombre parcial, número distinto)
+
+
+@pytest.mark.skipif(not __import__("shutil").which("tesseract"), reason="Tesseract no está instalado")
+@pytest.mark.parametrize(
+    "photo",
+    [
+        "dialga_foto.jpg",  # carta clara sobre fondo claro
+        "dialga_brillo.jpg",  # reflejo fuerte y ligera inclinación
+        "dialga_reves.jpg",  # carta al revés y en perspectiva
+        "dialga_lado.jpg",  # carta de lado (horizontal) y en perspectiva
+        "dialga_mano.jpg",  # carta en la mano: el dedo tapa la esquina inferior
+    ],
+)
+def test_real_photos_dialga(photo):
+    """Fotos reales tomadas con celular."""
+    from pathlib import Path
+
+    from ocr_service.vision.reader import TesseractReader
+
+    img = cv2.imread(str(Path(__file__).parent / "fixtures" / photo))
+    candidates = TesseractReader("spa+eng").read_candidates(img)
+    # Puede haber varias lecturas; el servicio prueba cada una contra el catálogo.
+    rec = next((r for r in candidates if r.name.startswith("Dial")), None)
+    assert rec is not None, candidates
+    assert rec.card_detected is True
+    # Aun sin verificar el número, con el nombre exacto debe pasar el umbral de 0.70.
+    assert final_confidence(rec.confidence, False, name_exact=rec.name == "Dialga") >= 0.70
+
+
+@respx.mock
+def test_scan_drops_trailing_noise_word_when_searching():
+    noisy = Recognition(name="Dialga Fo", number=None, confidence=0.80, card_detected=True)
+    respx.get(f"{CAT}/api/v1/cards", params={"name": "Dialga Fo"}).mock(
+        return_value=httpx.Response(200, json={"results": []})
+    )
+    respx.get(f"{CAT}/api/v1/cards", params={"name": "Dialga"}).mock(
+        return_value=httpx.Response(200, json={"results": [{"id": "me01-095", "number": "095"}]})
+    )
+    respx.get(f"{CAT}/api/v1/cards/me01-095").mock(
+        return_value=httpx.Response(200, json={"id": "me01-095", "name": "Dialga"})
+    )
+    respx.get(f"{PRI}/api/v1/cards/me01-095/prices").mock(return_value=httpx.Response(200, json={"markets": []}))
+    with make_client(noisy) as c:
+        resp = post(c, png_bytes())
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["card"]["id"] == "me01-095"
+
+
+@respx.mock
+def test_number_match_in_english_beats_name_only_match_in_spanish():
+    rec = Recognition(name="Dialga", number="095/132", confidence=0.8, card_detected=True)
+    search = respx.get(f"{CAT}/api/v1/cards")
+    search.side_effect = lambda request: httpx.Response(
+        200,
+        json={"results": [{"id": "me01-095", "number": "095"}]}
+        if request.url.params.get("lang") == "en" and request.url.params.get("number")
+        else {"results": [{"id": "dp1-1", "number": "1"}]} if not request.url.params.get("number") else {"results": []},
+    )
+    respx.get(f"{CAT}/api/v1/cards/me01-095").mock(return_value=httpx.Response(200, json={"id": "me01-095", "name": "Dialga"}))
+    respx.get(f"{PRI}/api/v1/cards/me01-095/prices").mock(return_value=httpx.Response(200, json={"markets": []}))
+    with make_client(rec) as c:
+        body = post(c, png_bytes()).json()
+    assert body["card"]["id"] == "me01-095"
+    assert body["recognition"]["number_verified"] is True
+
+
+@respx.mock
+def test_scan_tries_next_reading_when_first_is_not_in_catalog():
+    class TwoReadings:
+        def read_candidates(self, image):
+            return [
+                Recognition(name="PELA", number=None, confidence=0.9, card_detected=True),
+                Recognition(name="Dialga", number=None, confidence=0.6, card_detected=True),
+            ]
+
+    def search(request):
+        if request.url.params["name"] == "Dialga":
+            return httpx.Response(200, json={"results": [{"id": "me01-095", "number": "095"}]})
+        return httpx.Response(200, json={"results": []})
+
+    respx.get(f"{CAT}/api/v1/cards").mock(side_effect=search)
+    respx.get(f"{CAT}/api/v1/cards/me01-095").mock(return_value=httpx.Response(200, json={"id": "me01-095", "name": "Dialga"}))
+    respx.get(f"{PRI}/api/v1/cards/me01-095/prices").mock(return_value=httpx.Response(200, json={"markets": []}))
+    settings = Settings(catalog_url=CAT, prices_url=PRI)
+    with TestClient(create_app(settings, reader=TwoReadings())) as c:
+        resp = post(c, png_bytes())
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["recognition"]["detected_name"] == "Dialga"

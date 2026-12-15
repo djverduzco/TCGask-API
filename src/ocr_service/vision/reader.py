@@ -1,0 +1,203 @@
+"""Lectura de texto con Tesseract (español + inglés).
+
+La confianza del OCR se calcula solo con las palabras que forman el nombre y el
+número leídos, no con todo el texto de la región (que incluye 'Básico', 'PS',
+ilustrador, etc.).
+"""
+
+import logging
+import os
+import re
+import shutil
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from typing import Protocol
+
+import numpy as np
+import pytesseract
+
+from tcgask_common.errors import ApiError
+
+from .detector import card_candidates, crop_regions, name_regions, preprocess_variants
+
+logger = logging.getLogger("ocr")
+
+# Cada llamada a Tesseract es un proceso aparte: se ejecutan varias en paralelo.
+# Con OpenMP activo, varios Tesseract simultáneos compiten por los núcleos y se vuelven lentos.
+os.environ.setdefault("OMP_THREAD_LIMIT", "1")
+_POOL = ThreadPoolExecutor(max_workers=max(2, min(8, (os.cpu_count() or 2))))
+
+NUMBER_RE = re.compile(r"\b([A-Z]{0,4}\d{1,3})\s*/\s*([A-Z]{0,4}\d{1,3})\b")
+NOT_NAME = {"BASIC", "BÁSICO", "BASICO", "STAGE", "FASE", "ETAPA", "PS", "HP", "EVOLUCIONA", "EVOLVES", "FROM"}
+NAME_TOKEN = re.compile(r"^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ'.\-]{2,}$")
+_STRIP = " .,:;|=_-—~*‘’“”'\"«»()[]{}!¡?¿"
+MIN_WORD_CONF = 0.30  # Tesseract da confianzas bajas en fotos borrosas aunque lea bien
+NEXT_WORD_CONF = 0.6  # palabras después de la primera ('ex', 'V', 'Mime') necesitan más confianza
+
+
+@dataclass
+class Recognition:
+    name: str | None
+    number: str | None
+    confidence: float  # 0..1, confianza del OCR en el nombre
+    card_detected: bool
+    number_confidence: float = 0.0
+
+
+class CardReader(Protocol):
+    def read(self, image: np.ndarray) -> Recognition: ...
+
+
+def _words(image: np.ndarray, lang: str, psm: int) -> list[tuple[str, float]]:
+    data = pytesseract.image_to_data(
+        image, lang=lang, config=f"--psm {psm}", output_type=pytesseract.Output.DICT
+    )
+    return [
+        (t.strip(), float(c) / 100)
+        for t, c in zip(data["text"], data["conf"])
+        if t.strip() and float(c) >= 0
+    ]
+
+
+def pick_name(words: list[tuple[str, float]]) -> tuple[str | None, float]:
+    """Toma las palabras que forman el nombre y su confianza promedio.
+
+    El nombre empieza con mayúscula ('Pikachu', 'Mr. Mime', 'Charizard ex') y es una
+    secuencia continua; se ignoran el ruido de los bordes y textos como 'Básico' o 'PS'.
+    """
+    kept: list[tuple[str, float]] = []
+    for text, conf in words:
+        token = text.strip(_STRIP)
+        valid = (
+            NAME_TOKEN.match(token)
+            and token.upper() not in NOT_NAME
+            and conf >= (MIN_WORD_CONF if not kept else NEXT_WORD_CONF)
+            and (kept or token[0].isupper())
+        )
+        if not valid:
+            if kept:
+                break
+            continue
+        kept.append((token, conf))
+    name = " ".join(t for t, _ in kept)
+    if len(name) < 3:  # el nombre más corto es de 3 letras (Mew)
+        return None, 0.0
+    return name, sum(c for _, c in kept) / len(kept)
+
+
+def choose_name(reads: list[tuple[str, float]]) -> tuple[str | None, float]:
+    """Elige el nombre por votación entre todas las lecturas.
+
+    Una lectura cortada ('Dial') cuenta como apoyo de la completa ('Dialga'). La
+    confianza parte de la mejor lectura exacta y sube 0.1 de lo que le falta para
+    1.0 por cada lectura adicional que la confirma.
+    """
+    if not reads:
+        return None, 0.0
+    best_name, best_score, best_conf = None, -1.0, 0.0
+    for candidate in {n for n, _ in reads}:
+        key = candidate.lower()
+        support = [c for n, c in reads if key.startswith(n.lower())]
+        score = sum(support)
+        if score > best_score or (score == best_score and len(candidate) > len(best_name or "")):
+            exact = max(c for n, c in reads if n.lower() == key)
+            conf = exact + (1 - exact) * min(0.5, 0.1 * (len(support) - 1))
+            best_name, best_score, best_conf = candidate, score, conf
+    return best_name, round(min(best_conf, 0.99), 2)
+
+
+def pick_number(words: list[tuple[str, float]]) -> tuple[str | None, float]:
+    for i, (text, conf) in enumerate(words):
+        # El número puede venir en una palabra ("025/165") o separado ("025", "/165").
+        joined = text if i + 1 >= len(words) else f"{text}{words[i + 1][0]}"
+        for candidate in (text, joined):
+            match = NUMBER_RE.search(candidate.upper())
+            if match:
+                return f"{match.group(1)}/{match.group(2)}", conf
+    return None, 0.0
+
+
+def clean_name(raw: str) -> str | None:
+    name, _ = pick_name([(w, 1.0) for w in raw.split()])
+    return name
+
+
+def parse_number(raw: str) -> str | None:
+    match = NUMBER_RE.search(raw.upper())
+    return f"{match.group(1)}/{match.group(2)}" if match else None
+
+
+class TesseractReader:
+    def __init__(self, lang: str = "spa+eng", tesseract_cmd: str | None = None) -> None:
+        if tesseract_cmd:
+            pytesseract.pytesseract.tesseract_cmd = tesseract_cmd
+        self.lang = lang
+
+    @staticmethod
+    def available() -> bool:
+        return bool(shutil.which(pytesseract.pytesseract.tesseract_cmd))
+
+    def _name_jobs(self, card: np.ndarray, windows: int | None = None, variants: int = 2) -> list:
+        regions = name_regions(card)[:windows]
+        return [
+            _POOL.submit(_words, v, self.lang, 7) for region in regions for v in preprocess_variants(region)[:variants]
+        ]
+
+    def _number_jobs(self, card: np.ndarray) -> list:
+        region = crop_regions(card)["number"]
+        return [_POOL.submit(_words, v, "eng", psm) for v in preprocess_variants(region)[:2] for psm in (11, 6)]
+
+    def _best_name(self, jobs: list) -> tuple[str | None, float]:
+        reads = []
+        for job in jobs:
+            words = job.result()
+            name, conf = pick_name(words)
+            logger.info("OCR nombre: palabras=%s -> %s (%.2f)", [(w, round(c, 2)) for w, c in words], name, conf)
+            if name:
+                reads.append((name, conf))
+        return choose_name(reads)
+
+    def _best_number(self, jobs: list) -> tuple[str | None, float]:
+        best: tuple[str | None, float] = (None, 0.0)
+        for job in jobs:
+            number, conf = pick_number(job.result())
+            if number and conf > best[1]:
+                best = (number, conf)
+        return best
+
+    def read_candidates(self, image: np.ndarray) -> list[Recognition]:
+        """Lecturas posibles ordenadas por confianza (puede haber más de una)."""
+        if not self.available():
+            raise ApiError(503, "service_unavailable", "El motor OCR (Tesseract) no está instalado.")
+        start = time.perf_counter()
+        candidates = card_candidates(image)
+        # 1) Se elige la orientación cuyo nombre se lee mejor (la carta puede venir al revés,
+        #    de lado o en la mano). Todas las lecturas rápidas se lanzan en paralelo.
+        jobs = [(card, detected, self._name_jobs(card, windows=2, variants=1)) for card, detected in candidates]
+        scored = []
+        for i, (card, detected, card_jobs) in enumerate(jobs):
+            score = max((pick_name(j.result())[1] for j in card_jobs), default=0.0)
+            logger.info("OCR orientación %d (contorno=%s): %.2f", i, detected, score)
+            scored.append((score, card, detected))
+        scored.sort(key=lambda item: item[0], reverse=True)
+
+        # 2) Lectura completa (nombre y número en paralelo) de las dos mejores. Se
+        #    devuelven todas las lecturas distintas: el catálogo decide cuál es real.
+        deep = [(detected, self._name_jobs(card), self._number_jobs(card)) for _, card, detected in scored[:2]]
+        results: list[Recognition] = []
+        for detected, name_jobs, number_jobs in deep:
+            name, name_conf = self._best_name(name_jobs)
+            if not name or any(r.name.lower() == name.lower() for r in results):
+                continue
+            number, number_conf = self._best_number(number_jobs)
+            # El nombre identifica la carta; el número solo la desambigua y se verifica
+            # después contra el catálogo, por eso no entra en esta confianza.
+            results.append(Recognition(name, number, round(name_conf, 2), detected, round(number_conf, 2)))
+        results.sort(key=lambda r: r.confidence, reverse=True)
+        logger.info("OCR candidatos: %s (%.1f s)", results, time.perf_counter() - start)
+        return results
+
+    def read(self, image: np.ndarray) -> Recognition:
+        candidates = self.read_candidates(image)
+        return candidates[0] if candidates else Recognition(None, None, 0.0, False)
