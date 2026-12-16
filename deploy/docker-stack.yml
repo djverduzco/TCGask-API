@@ -9,7 +9,7 @@
 
 x-replicated: &replicated
   replicas: 2
-  restart_policy: { condition: on-failure, delay: 5s, max_attempts: 5 }
+  restart_policy: { condition: any, delay: 5s }  # sin límite: se recupera tras reinicios
   update_config: { parallelism: 1, delay: 10s, order: start-first, failure_action: rollback }
 
 x-service-env: &service-env

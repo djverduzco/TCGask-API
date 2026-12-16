@@ -170,6 +170,25 @@ del entorno. Sin dominio propio, `cloudflared tunnel --url http://localhost:8240
 `*.trycloudflare.com`. Con Swarm el puerto se publica en todas las interfaces: ciérrelo en el firewall del
 proveedor (Docker se salta las reglas de `ufw`).
 
+## Arranque automático tras reiniciar el servidor
+
+Si después de reiniciar el servidor Cloudflare muestra **502 Bad Gateway**, el túnel sí está en línea pero
+nada responde en `localhost:8240`: los contenedores no volvieron a levantarse. Para que arranquen solos:
+
+```bash
+# 1. Docker y cloudflared deben arrancar con el sistema (Debian, systemd)
+sudo systemctl enable --now docker containerd
+sudo cloudflared service install      # instala el túnel como servicio (usa ~/.cloudflared/config.yml)
+
+# 2a. Con Compose: los servicios tienen `restart: unless-stopped`; basta levantarlos una vez con
+docker compose up -d --build
+# 2b. Con Swarm: la política es `condition: any`; vuelva a desplegar para aplicarla
+docker stack deploy -c deploy/docker-stack.yml tcgask
+```
+
+Los datos de PostgreSQL viven en el volumen `pgdata`, así que las llaves registradas se conservan tras el reinicio.
+`docker compose down -v` borra ese volumen: no use `-v` en producción.
+
 ## Probar con curl
 
 ```bash
