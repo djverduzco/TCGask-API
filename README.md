@@ -57,6 +57,7 @@ TCGask-API/
 │   ├── catalog_service/      # catálogo de cartas y expansiones (8242)
 │   ├── prices_service/       # precios (8243)
 │   └── ocr_service/          # escaneo por foto (8244)
+├── web/                      # app web que consume la API (se sirve en /app)
 ├── tests/                    # pruebas con pytest, una carpeta por servicio
 ├── migrations/               # migraciones de Alembic
 ├── postman/                  # colección y entorno de Postman
@@ -181,6 +182,29 @@ curl "http://localhost:8240/api/v1/cards?name=charizard&lang=en" -H "X-API-Key: 
 curl "http://localhost:8240/api/v1/cards/base1-4/prices" -H "X-API-Key: tcg_..."
 curl -X POST http://localhost:8240/api/v1/cards/scan -H "X-API-Key: tcg_..." -F "image=@carta.jpg"
 ```
+
+## App web (cliente de la API)
+
+En `web/` hay una app web sencilla (HTML, CSS y JavaScript, sin dependencias ni compilación)
+que consume la API como lo haría cualquier cliente externo:
+
+- **Buscar** cartas por nombre, expansión o número, con paginación.
+- **Escanear foto**: sube o toma una foto (en celular abre la cámara) y muestra la carta reconocida,
+  la confianza y los precios. Las fotos de más de 5 MB se reducen en el navegador antes de enviarse.
+- **Expansiones**: lista las expansiones y muestra sus cartas.
+- **Detalle** de cada carta con ataques y precios de TCGplayer (USD) y Cardmarket (EUR).
+- **Mi llave**: registrarse (`POST /clients`), guardar la llave en el navegador, crear, listar y revocar llaves.
+
+Cómo abrirla:
+
+- **Desde el gateway**: `https://tcgask.nodewaypoint.com/app/` (o `http://localhost:8240/app/` en local).
+  Usa la API del mismo origen.
+- **Como archivo**: abrir `web/index.html` en el navegador. Usa por defecto la API de producción;
+  la URL base se puede cambiar en «Mi llave».
+
+Para que un navegador pueda llamar a la API desde otro dominio, el gateway responde con CORS.
+Variables: `CORS_ORIGINS` (por defecto `*`; es seguro porque la llave va en `X-API-Key` y no hay cookies;
+vacío lo desactiva) y `WEB_DIR` (carpeta de la app; vacío desactiva `/app`).
 
 ## Pruebas con Postman
 

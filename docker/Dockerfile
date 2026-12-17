@@ -24,6 +24,8 @@ RUN pip install -r requirements.txt
 
 # Se copia todo src/: el gateway importa los esquemas de los servicios para documentar /docs.
 COPY src /app/src
+# App web que consume la API (el gateway la sirve en /app).
+COPY web /app/web
 COPY alembic.ini /app/alembic.ini
 COPY migrations /app/migrations
 

@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TCGask · Cartas Pokémon y precios</title>
+  <meta name="description" content="Cliente web de TCGask API: busca cartas de Pokémon TCG, consulta precios e identifica cartas por foto.">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <div>
+        <h1>TCGask</h1>
+        <p class="tagline">Cartas Pokémon, precios y escaneo por foto</p>
+      </div>
+    </div>
+    <div class="status">
+      <span id="health" class="pill" title="Estado de la API">API…</span>
+      <span id="keyStatus" class="pill pill-warn">Sin llave</span>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="buscar" role="tab">Buscar</button>
+    <button class="tab" data-tab="escanear" role="tab">Escanear foto</button>
+    <button class="tab" data-tab="expansiones" role="tab">Expansiones</button>
+    <button class="tab" data-tab="cuenta" role="tab">Mi llave</button>
+  </nav>
+
+  <main>
+    <div id="notice" class="notice hidden" role="alert"></div>
+
+    <!-- Buscar -->
+    <section id="tab-buscar" class="panel">
+      <form id="searchForm" class="search">
+        <label class="grow">Nombre
+          <input name="name" placeholder="charizard, pikachu…" minlength="2" maxlength="50" autocomplete="off">
+        </label>
+        <label>Expansión (id)
+          <input name="set" placeholder="base1" maxlength="50">
+        </label>
+        <label>Número
+          <input name="number" placeholder="4/102" maxlength="20">
+        </label>
+        <label>Idioma
+          <select name="lang"><option value="es">Español</option><option value="en">Inglés</option></select>
+        </label>
+        <button class="btn primary" type="submit">Buscar</button>
+      </form>
+      <p class="hint">Escribe al menos el nombre o el id de la expansión.</p>
+      <div id="searchMeta" class="meta"></div>
+      <div id="searchResults" class="grid"></div>
+      <div id="searchPager" class="pager"></div>
+    </section>
+
+    <!-- Escanear -->
+    <section id="tab-escanear" class="panel hidden">
+      <div class="scan">
+        <label id="dropzone" class="dropzone">
+          <input id="scanFile" type="file" accept="image/jpeg,image/png,image/webp" capture="environment">
+          <img id="scanPreview" alt="" class="hidden">
+          <span id="dropText">Toca para tomar una foto o arrastra una imagen aquí<br><small>JPEG, PNG o WebP · una carta por foto</small></span>
+        </label>
+        <div class="scan-side">
+          <label>Idioma de la carta
+            <select id="scanLang"><option value="es">Español</option><option value="en">Inglés</option></select>
+          </label>
+          <button id="scanBtn" class="btn primary" disabled>Identificar carta</button>
+          <p class="hint">El reconocimiento tarda de 2 a 5 segundos. Usa buena luz y que el nombre y el número se lean.</p>
+          <div id="scanInfo"></div>
+        </div>
+      </div>
+      <div id="scanResult"></div>
+    </section>
+
+    <!-- Expansiones -->
+    <section id="tab-expansiones" class="panel hidden">
+      <div class="row">
+        <label>Idioma
+          <select id="setsLang"><option value="es">Español</option><option value="en">Inglés</option></select>
+        </label>
+        <input id="setsFilter" placeholder="Filtrar esta página…" class="grow">
+      </div>
+      <div id="setsResults" class="grid sets"></div>
+      <div id="setsPager" class="pager"></div>
+    </section>
+
+    <!-- Cuenta / llave -->
+    <section id="tab-cuenta" class="panel hidden">
+      <div class="cols">
+        <div class="box">
+          <h2>Conexión</h2>
+          <label>URL base de la API
+            <input id="baseUrl" spellcheck="false">
+          </label>
+          <label>Llave (X-API-Key)
+            <div class="inline">
+              <input id="apiKey" type="password" spellcheck="false" autocomplete="off" placeholder="tcg_…">
+              <button id="toggleKey" class="btn" type="button">Ver</button>
+            </div>
+          </label>
+          <div class="inline">
+            <button id="saveConn" class="btn primary">Guardar</button>
+            <button id="forgetKey" class="btn danger">Olvidar llave</button>
+          </div>
+          <p class="hint">La llave se guarda solo en este navegador.</p>
+        </div>
+
+        <div class="box">
+          <h2>¿No tienes llave? Regístrate</h2>
+          <form id="registerForm">
+            <label>Nombre o tienda
+              <input name="name" required minlength="2" maxlength="100" placeholder="Tienda Pikachu GDL">
+            </label>
+            <label>Correo (opcional)
+              <input name="email" type="email" maxlength="254">
+            </label>
+            <button class="btn primary" type="submit">Obtener llave</button>
+          </form>
+          <div id="registerResult"></div>
+        </div>
+      </div>
+
+      <div class="box">
+        <div class="row between">
+          <h2>Mis llaves</h2>
+          <div class="inline">
+            <input id="newKeyName" placeholder="Nombre de la nueva llave" maxlength="100">
+            <button id="createKey" class="btn">Crear llave</button>
+            <button id="refreshKeys" class="btn">Actualizar</button>
+          </div>
+        </div>
+        <div id="newKeyResult"></div>
+        <div id="keysTable"></div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="cardDialog">
+    <button class="close" id="closeDialog" aria-label="Cerrar">×</button>
+    <div id="cardDetail"></div>
+  </dialog>
+
+  <footer>
+    Datos: <a href="https://tcgdex.dev" target="_blank" rel="noopener">TCGdex</a> · precios de TCGplayer (USD) y Cardmarket (EUR).
+    <a id="docsLink" href="#" target="_blank" rel="noopener">Documentación de la API</a>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

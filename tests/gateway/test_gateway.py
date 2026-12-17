@@ -178,3 +178,26 @@ def test_openapi_documents_responses_and_errors(client):
     assert "ErrorResponse" in spec["components"]["schemas"]
     prices = spec["paths"]["/api/v1/cards/{card_id}/prices"]["get"]["responses"]["200"]
     assert prices["content"]["application/json"]["schema"]["$ref"].endswith("/CardPrices")
+
+
+def test_cors_allows_browser_clients(client):
+    r = client.options(
+        "/api/v1/cards",
+        headers={"Origin": "https://ejemplo.com", "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "x-api-key"},
+    )
+    assert r.status_code == 200
+    assert r.headers["access-control-allow-origin"] in ("*", "https://ejemplo.com")
+    # Los errores también llevan CORS para que el navegador pueda leer el mensaje.
+    r = client.get("/api/v1/cards?name=pika", headers={"Origin": "https://ejemplo.com"})
+    assert r.status_code == 401
+    assert "access-control-allow-origin" in r.headers
+
+
+def test_web_app_is_served(client):
+    r = client.get("/app", follow_redirects=False)
+    assert r.status_code in (301, 302, 307)
+    assert r.headers["location"].endswith("/app/")
+    r = client.get("/app/")
+    assert r.status_code == 200 and "TCGask" in r.text
+    assert client.get("/app/app.js").status_code == 200
+    assert "/app" not in client.get("/openapi.json").json()["paths"]

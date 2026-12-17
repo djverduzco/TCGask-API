@@ -1,9 +1,13 @@
 import logging
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
 
 from tcgask_common.app_factory import configure_logging, setup_app
 from tcgask_common.cache import build_cache
@@ -55,10 +59,42 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return response
 
     setup_app(app)  # el middleware de X-Request-ID queda como el más externo
+    origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
+    if origins:
+        # Se agrega al final para quedar como el más externo: así también las respuestas
+        # de error (401, 429...) llevan los encabezados CORS y el navegador puede leerlas.
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=origins,
+            allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+            allow_headers=["X-API-Key", "Content-Type", "X-Request-ID"],
+            expose_headers=["X-Request-ID", "X-RateLimit-Limit", "X-RateLimit-Remaining", "Retry-After", "X-Response-Time-ms"],
+            max_age=600,
+        )
     app.include_router(health.router)
     app.include_router(routes.public)
     app.include_router(routes.protected)
+    _mount_web(app, settings.web_dir)
     return app
+
+
+def _mount_web(app: FastAPI, web_dir: str) -> None:
+    """Sirve la app web (carpeta web/) en /app si existe."""
+    if not web_dir:
+        return
+    path = Path(web_dir)
+    if not path.is_absolute():
+        # Relativa a la raíz del proyecto (src/gateway/main.py -> ../../).
+        path = Path(__file__).resolve().parents[2] / web_dir
+    if not (path / "index.html").is_file():
+        logger.info("App web no encontrada en %s; /app desactivado", path)
+        return
+
+    @app.get("/app", include_in_schema=False)
+    async def app_redirect() -> RedirectResponse:
+        return RedirectResponse("/app/")
+
+    app.mount("/app", StaticFiles(directory=path, html=True), name="web")
 
 
 app = create_app()
