@@ -200,4 +200,8 @@ def test_web_app_is_served(client):
     r = client.get("/app/")
     assert r.status_code == 200 and "TCGask" in r.text
     assert client.get("/app/app.js").status_code == 200
+    # PWA: manifiesto, service worker e íconos.
+    assert client.get("/app/manifest.json").json()["short_name"] == "TCGask"
+    assert client.get("/app/sw.js").status_code == 200
+    assert client.get("/app/icons/icon-512.png").headers["content-type"] == "image/png"
     assert "/app" not in client.get("/openapi.json").json()["paths"]
