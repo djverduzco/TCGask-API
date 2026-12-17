@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>TCGask · Cartas Pokémon</title>
+  <meta name="description" content="Escanea cartas de Pokémon TCG, consulta sus precios y lleva tu colección.">
+  <meta name="theme-color" content="#E3350D">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="TCGask">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+
+    <!-- ============ MIS CARTAS ============ -->
+    <section id="view-cartas" class="view" data-title="Mis cartas">
+      <header class="hero">
+        <div class="hero-top">
+          <h1>Mis cartas</h1>
+          <button class="icon-btn light" id="refreshPrices" title="Actualizar precios" aria-label="Actualizar precios">
+            <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg>
+          </button>
+        </div>
+        <div class="dex">
+          <div class="dex-total">
+            <small>Valor de la colección</small>
+            <strong id="colTotal">$0.00</strong>
+            <span id="colTotalEur" class="dex-sub"></span>
+          </div>
+          <div class="dex-stats">
+            <div><b id="colCount">0</b><small>cartas</small></div>
+            <div><b id="colUnique">0</b><small>distintas</small></div>
+          </div>
+        </div>
+      </header>
+      <div class="toolbar">
+        <input id="colFilter" class="pill-input" placeholder="Filtrar mi colección…" autocomplete="off">
+        <select id="colSort" class="pill-select" aria-label="Ordenar">
+          <option value="recent">Recientes</option>
+          <option value="value">Mayor valor</option>
+          <option value="name">Nombre</option>
+          <option value="set">Expansión</option>
+        </select>
+      </div>
+      <div id="colGrid" class="grid"></div>
+    </section>
+
+    <!-- ============ BÚSQUEDA ============ -->
+    <section id="view-buscar" class="view hidden" data-title="Búsqueda">
+      <header class="bar">
+        <h1>Búsqueda</h1>
+        <div class="seg" role="tablist">
+          <button class="seg-btn active" data-mode="cartas">Cartas</button>
+          <button class="seg-btn" data-mode="sets">Expansiones</button>
+        </div>
+      </header>
+
+      <div id="searchCards">
+        <form id="searchForm" class="search-box" autocomplete="off">
+          <div class="search-main">
+            <svg viewBox="0 0 24 24" class="search-ico"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+            <input name="q" placeholder="Nombre o id (pikachu, base1-4)" maxlength="50" enterkeyhint="search">
+            <button type="button" class="chip-btn" id="toggleFilters" aria-expanded="false">Filtros</button>
+          </div>
+          <div id="filters" class="filters hidden">
+            <label>Expansión (id)
+              <div class="with-btn">
+                <input name="set" placeholder="base1" maxlength="50">
+                <button type="button" class="chip-btn" id="pickSet">Elegir</button>
+              </div>
+            </label>
+            <label>Número<input name="number" placeholder="4/102" maxlength="20"></label>
+            <label>Idioma
+              <select name="lang"><option value="es">Español</option><option value="en">Inglés</option></select>
+            </label>
+          </div>
+          <button class="btn primary block" type="submit">Buscar</button>
+        </form>
+        <div id="searchMeta" class="meta"></div>
+        <div id="searchGrid" class="grid"></div>
+        <button id="searchMore" class="btn ghost block hidden">Cargar más</button>
+      </div>
+
+      <div id="searchSets" class="hidden">
+        <div class="toolbar">
+          <input id="setsFilter" class="pill-input" placeholder="Filtrar expansiones…">
+          <select id="setsLang" class="pill-select" aria-label="Idioma"><option value="es">Español</option><option value="en">Inglés</option></select>
+        </div>
+        <div id="setsGrid" class="grid sets"></div>
+        <button id="setsMore" class="btn ghost block hidden">Cargar más</button>
+      </div>
+    </section>
+
+    <!-- ============ ESCANEAR ============ -->
+    <section id="view-escanear" class="view scan-view hidden" data-title="Escanear">
+      <div class="scan-top">
+        <button class="lang-pill" id="scanLangBtn" aria-label="Idioma de la carta">
+          <span class="ball"></span><span id="scanLangText">Cartas en español</span> ▾
+        </button>
+        <button class="icon-btn" id="scanHelp" aria-label="Cómo escanear">?</button>
+      </div>
+
+      <div class="viewfinder" id="viewfinder">
+        <video id="video" playsinline muted autoplay></video>
+        <img id="frozen" class="hidden" alt="">
+        <div class="shade"></div>
+        <div class="brackets" id="brackets">
+          <i class="c tl"></i><i class="c tr"></i><i class="c bl"></i><i class="c br"></i>
+          <div class="reticle"><span></span></div>
+        </div>
+        <div class="hint" id="scanHint">Coloca la carta dentro del marco y toca el botón</div>
+        <div class="name-pill hidden" id="namePill"></div>
+        <div class="no-cam hidden" id="noCam">
+          <p id="noCamText">No se pudo abrir la cámara.</p>
+          <button class="btn primary" id="noCamUpload">Elegir una foto</button>
+        </div>
+      </div>
+
+      <div class="scan-tray">
+        <div class="tray-head">
+          <span>Escaneos recientes <button class="mini" id="clearScans">LIMPIAR</button></span>
+          <span class="total-chip" id="scanTotal">$0.00 total</span>
+        </div>
+        <div class="tray" id="tray"><p class="tray-empty">Aún no has escaneado cartas.</p></div>
+        <div class="controls">
+          <label class="round-btn" aria-label="Elegir de la galería" title="Galería">
+            <input type="file" id="scanFile" accept="image/jpeg,image/png,image/webp" hidden>
+            <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 17-5-5-9 8"/></svg>
+          </label>
+          <button class="shutter" id="shutter" aria-label="Tomar foto y escanear"><span></span></button>
+          <button class="round-btn" id="torch" aria-label="Linterna" title="Linterna">
+            <svg viewBox="0 0 24 24"><path d="M7 2h10v4l-3 4v12h-4V10L7 6z"/><path d="M12 13v3"/></svg>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ AJUSTES ============ -->
+    <section id="view-ajustes" class="view hidden" data-title="Ajustes">
+      <header class="bar"><h1>Ajustes</h1></header>
+
+      <div class="card-box" id="installBox" hidden>
+        <div class="row-between">
+          <div><h2>Instalar TCGask</h2><p class="muted">Úsala como app desde tu pantalla de inicio.</p></div>
+          <button class="btn primary" id="installBtn">Instalar</button>
+        </div>
+      </div>
+
+      <div class="card-box">
+        <h2>Llave de acceso</h2>
+        <div class="key-view">
+          <code id="keyMasked">Sin llave</code>
+          <div class="row-gap">
+            <button class="chip-btn" id="toggleKey">Ver</button>
+            <button class="chip-btn" id="copyKey">Copiar</button>
+          </div>
+        </div>
+        <label>Pegar una llave existente
+          <div class="with-btn">
+            <input id="apiKey" type="password" placeholder="tcg_…" autocomplete="off" spellcheck="false">
+            <button class="btn primary" id="saveKey">Guardar</button>
+          </div>
+        </label>
+        <button class="btn ghost danger" id="forgetKey">Olvidar llave en este dispositivo</button>
+      </div>
+
+      <div class="card-box" id="registerBox">
+        <h2>Obtener una llave</h2>
+        <p class="muted">Regístrate gratis. La llave se muestra una sola vez y queda guardada aquí.</p>
+        <form id="registerForm">
+          <label>Nombre o tienda<input name="name" required minlength="2" maxlength="100" placeholder="Entrenador Ash"></label>
+          <label>Correo (opcional)<input name="email" type="email" maxlength="254"></label>
+          <button class="btn primary block" type="submit">Registrarme</button>
+        </form>
+        <div id="registerResult"></div>
+      </div>
+
+      <div class="card-box">
+        <div class="row-between"><h2>Mis llaves</h2><button class="chip-btn" id="refreshKeys">Actualizar</button></div>
+        <div class="with-btn">
+          <input id="newKeyName" placeholder="Nombre de la nueva llave" maxlength="100">
+          <button class="btn" id="createKey">Crear</button>
+        </div>
+        <div id="newKeyResult"></div>
+        <div id="keysList" class="keys"></div>
+      </div>
+
+      <div class="card-box">
+        <h2>Preferencias</h2>
+        <label class="switch-row">Agregar a Mis cartas cada carta escaneada
+          <input type="checkbox" id="autoAdd"><span class="switch"></span>
+        </label>
+        <label>Idioma predeterminado de las cartas
+          <select id="defaultLang"><option value="es">Español</option><option value="en">Inglés</option></select>
+        </label>
+      </div>
+
+      <div class="card-box">
+        <h2>Conexión</h2>
+        <div class="row-between"><span>Estado de la API</span><span id="healthPill" class="status-pill">Comprobando…</span></div>
+        <div id="healthDetail" class="svc"></div>
+        <label>URL base de la API
+          <div class="with-btn">
+            <input id="baseUrl" spellcheck="false">
+            <button class="btn" id="saveBase">Guardar</button>
+          </div>
+        </label>
+        <a id="docsLink" class="link" target="_blank" rel="noopener">Documentación de la API ↗</a>
+      </div>
+
+      <div class="card-box">
+        <h2>Datos</h2>
+        <div class="row-gap wrap">
+          <button class="btn" id="exportCol">Exportar colección</button>
+          <label class="btn">Importar<input type="file" id="importCol" accept="application/json" hidden></label>
+          <button class="btn ghost danger" id="clearCol">Borrar colección</button>
+        </div>
+        <p class="muted small">La colección se guarda en este dispositivo.</p>
+      </div>
+
+      <p class="about">TCGask · datos de <a href="https://tcgdex.dev" target="_blank" rel="noopener">TCGdex</a>, precios de TCGplayer (USD) y Cardmarket (EUR).<br>Proyecto escolar sin relación con The Pokémon Company ni Nintendo.</p>
+    </section>
+  </div>
+
+  <!-- Navegación inferior -->
+  <nav class="tabbar" aria-label="Secciones">
+    <a href="#cartas" data-view="cartas">
+      <svg viewBox="0 0 24 24"><rect x="4" y="3" width="12" height="16" rx="2" transform="rotate(-8 10 11)"/><rect x="8" y="5" width="12" height="16" rx="2"/></svg>
+      <span>Mis cartas</span>
+    </a>
+    <a href="#buscar" data-view="buscar">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+      <span>Búsqueda</span>
+    </a>
+    <a href="#escanear" data-view="escanear" class="scan-tab">
+      <span class="scan-fab" aria-hidden="true"><i></i></span>
+      <span>Escanear</span>
+    </a>
+    <a href="#ajustes" data-view="ajustes">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      <span>Ajustes</span>
+    </a>
+  </nav>
+
+  <!-- Hoja de detalle de carta -->
+  <dialog id="sheet" class="sheet">
+    <div class="grabber"></div>
+    <button class="sheet-close" id="sheetClose" aria-label="Cerrar">×</button>
+    <div id="sheetBody"></div>
+  </dialog>
+
+  <!-- Pantalla de error: código, qué pasó y qué hacer -->
+  <div id="errorScreen" class="error-screen" role="alertdialog" aria-modal="true" aria-labelledby="errTitle" aria-describedby="errDesc" hidden>
+    <div class="err-card">
+      <div id="errMascot"></div>
+      <div class="err-code"><span id="errCode">!</span></div>
+      <code id="errSlug" class="err-slug"></code>
+      <h2 id="errTitle">Algo salió mal</h2>
+      <p id="errDesc"></p>
+      <p id="errDetail" class="err-detail" hidden></p>
+      <div class="err-actions">
+        <button class="btn primary block" id="errPrimary">Entendido</button>
+        <button class="btn ghost block" id="errSecondary" hidden>Cerrar</button>
+      </div>
+      <small id="errReq" class="err-req"></small>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

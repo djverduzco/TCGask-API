@@ -21,6 +21,11 @@ class Settings(BaseServiceSettings):
     # "CF-Connecting-IP" con Cloudflare Tunnel). Vacío = IP de la conexión.
     # Solo se activa si el gateway NO está expuesto directamente: el encabezado se puede falsificar.
     client_ip_header: str = ""
+    # CORS: orígenes que pueden llamar a la API desde un navegador, separados por comas.
+    # "*" es seguro aquí porque la autenticación va en X-API-Key (no hay cookies). Vacío = sin CORS.
+    cors_origins: str = "*"
+    # Carpeta de la app web que consume la API (se sirve en /app). Vacío = no se sirve.
+    web_dir: str = "web"
     breaker_failures: int = 5
     breaker_window: int = 30  # s
     breaker_reset: int = 30  # s

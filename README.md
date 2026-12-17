@@ -57,6 +57,7 @@ TCGask-API/
 │   ├── catalog_service/      # catálogo de cartas y expansiones (8242)
 │   ├── prices_service/       # precios (8243)
 │   └── ocr_service/          # escaneo por foto (8244)
+├── web/                      # PWA que consume la API (se sirve en /app)
 ├── tests/                    # pruebas con pytest, una carpeta por servicio
 ├── migrations/               # migraciones de Alembic
 ├── postman/                  # colección y entorno de Postman
@@ -181,6 +182,39 @@ curl "http://localhost:8240/api/v1/cards?name=charizard&lang=en" -H "X-API-Key: 
 curl "http://localhost:8240/api/v1/cards/base1-4/prices" -H "X-API-Key: tcg_..."
 curl -X POST http://localhost:8240/api/v1/cards/scan -H "X-API-Key: tcg_..." -F "image=@carta.jpg"
 ```
+
+## App web (PWA cliente de la API)
+
+En `web/` hay una PWA (HTML, CSS y JavaScript, sin dependencias ni compilación) con estilo Pokémon
+que consume la API como cualquier cliente externo. Se puede instalar en el celular o en la computadora
+y funciona sin conexión para lo que ya se cargó (la API siempre va a la red). Tiene cuatro pantallas:
+
+- **Mis cartas**: colección guardada en el dispositivo, con cantidad por carta, valor total (TCGplayer USD,
+  aproximado en Cardmarket EUR), filtro, orden y botón para actualizar precios.
+- **Búsqueda**: por nombre, por id de carta (`base1-4` abre la carta directo), por expansión y número;
+  también lista las expansiones. Cada carta abre su detalle con ataques y precios, y se puede agregar a Mis cartas.
+- **Escanear**: usa la cámara con un marco del tamaño de una carta, recorta la zona del marco y la envía
+  a `POST /cards/scan`. También acepta fotos de la galería (si pasan de 5 MB se reducen en el navegador),
+  linterna en los equipos que la soportan y lista de escaneos recientes con su valor total.
+- **Ajustes**: registro (`POST /clients`), guardar o pegar la llave, crear, listar y revocar llaves,
+  preferencias (idioma, agregar automáticamente lo escaneado), estado de la API, URL base,
+  y exportar, importar o borrar la colección.
+
+Cuando algo falla se muestra una **pantalla de error** con el código HTTP, el código de la API
+(`unauthorized`, `low_confidence`, `rate_limited`…), qué pasó en palabras simples, el detalle del servidor,
+el `X-Request-ID` y la acción que corresponde (reintentar, ir a Ajustes, tomar otra foto; en 429 espera el
+`Retry-After` antes de reintentar). Cubre 400, 401, 404, 413, 422, 429, 5xx, sin internet y API inalcanzable.
+
+Cómo abrirla:
+
+- **Desde el gateway**: `https://tcgask.nodewaypoint.com/app/` (o `http://localhost:8240/app/` en local).
+  Usa la API del mismo origen. La cámara necesita HTTPS (o `localhost`).
+- **Como archivo**: abrir `web/index.html`. Usa por defecto la API de producción; la URL base se cambia en Ajustes.
+  Así no se instala ni funciona sin conexión.
+
+Para que un navegador pueda llamar a la API desde otro dominio, el gateway responde con CORS.
+Variables: `CORS_ORIGINS` (por defecto `*`; es seguro porque la llave va en `X-API-Key` y no hay cookies;
+vacío lo desactiva) y `WEB_DIR` (carpeta de la app; vacío desactiva `/app`).
 
 ## Pruebas con Postman
 
