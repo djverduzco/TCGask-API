@@ -200,6 +200,11 @@ y funciona sin conexión para lo que ya se cargó (la API siempre va a la red). 
   preferencias (idioma, agregar automáticamente lo escaneado), estado de la API, URL base,
   y exportar, importar o borrar la colección.
 
+Cuando algo falla se muestra una **pantalla de error** con el código HTTP, el código de la API
+(`unauthorized`, `low_confidence`, `rate_limited`…), qué pasó en palabras simples, el detalle del servidor,
+el `X-Request-ID` y la acción que corresponde (reintentar, ir a Ajustes, tomar otra foto; en 429 espera el
+`Retry-After` antes de reintentar). Cubre 400, 401, 404, 413, 422, 429, 5xx, sin internet y API inalcanzable.
+
 Cómo abrirla:
 
 - **Desde el gateway**: `https://tcgask.nodewaypoint.com/app/` (o `http://localhost:8240/app/` en local).

@@ -66,15 +66,8 @@ function toast(html, kind = "", ms = 3500) {
 
 /* ================= Cliente de la API ================= */
 class ApiError extends Error {
-  constructor(status, code, message, retryAfter) { super(message); Object.assign(this, { status, code, retryAfter }); }
+  constructor(status, code, message, retryAfter, requestId) { super(message); Object.assign(this, { status, code, retryAfter, requestId }); }
 }
-const HINTS = {
-  401: "Revisa tu llave en Ajustes.",
-  429: "Espera un momento antes de volver a intentar.",
-  502: "TCGdex respondió con error. Intenta más tarde.",
-  503: "El servicio no está disponible ahora.",
-  504: "El servicio tardó demasiado en responder.",
-};
 
 async function api(path, { method = "GET", query, body, form, auth = true } = {}) {
   const url = new URL(state.base.replace(/\/+$/, "") + path);
@@ -89,23 +82,121 @@ async function api(path, { method = "GET", query, body, form, auth = true } = {}
   else if (body !== undefined) { headers["Content-Type"] = "application/json"; payload = JSON.stringify(body); }
   let res;
   try { res = await fetch(url, { method, headers, body: payload }); }
-  catch { throw new ApiError(0, "network", navigator.onLine ? "No se pudo conectar con la API." : "Sin conexión a internet."); }
+  catch {
+    throw navigator.onLine === false
+      ? new ApiError(0, "offline", "El dispositivo no tiene conexión a internet.")
+      : new ApiError(0, "network", "No se pudo conectar con la API.");
+  }
   if (res.status === 204) return null;
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const e = data?.error || {};
-    throw new ApiError(res.status, e.code || "http_error", e.message || `Error HTTP ${res.status}`, res.headers.get("Retry-After"));
+    throw new ApiError(res.status, e.code || "http_error", e.message || `Error HTTP ${res.status}`,
+      res.headers.get("Retry-After"), res.headers.get("X-Request-ID"));
   }
   return data;
 }
 
-function showError(err) {
-  let msg = esc(err.message);
-  if (err.status === 429 && err.retryAfter) msg += ` Intenta en ${esc(err.retryAfter)} s.`;
-  else if (HINTS[err.status]) msg += ` ${HINTS[err.status]}`;
-  if (err.status === 401) msg += ` <a href="#ajustes">Ir a Ajustes</a>`;
-  toast(msg, "error", 5000);
+/* ================= Pantalla de error ================= */
+// Mascota original (pokébola con cara) con una expresión por tipo de error.
+function mascot(mood) {
+  const eyes = {
+    confused: `<circle cx="78" cy="104" r="9" fill="#1b1f2e"/><circle cx="122" cy="104" r="9" fill="#1b1f2e"/><circle cx="81" cy="101" r="3" fill="#fff"/><circle cx="125" cy="101" r="3" fill="#fff"/>`,
+    dizzy: `<path d="M70 96l16 16M86 96l-16 16M114 96l16 16M130 96l-16 16" stroke="#1b1f2e" stroke-width="6" stroke-linecap="round"/>`,
+    sleep: `<path d="M68 106q10 8 20 0M112 106q10 8 20 0" stroke="#1b1f2e" stroke-width="6" fill="none" stroke-linecap="round"/>`,
+    sad: `<circle cx="78" cy="106" r="8" fill="#1b1f2e"/><circle cx="122" cy="106" r="8" fill="#1b1f2e"/><path d="M66 90l18 6M134 90l-18 6" stroke="#1b1f2e" stroke-width="5" stroke-linecap="round"/>`,
+    lock: `<circle cx="78" cy="104" r="9" fill="#1b1f2e"/><circle cx="122" cy="104" r="9" fill="#1b1f2e"/>`,
+  }[mood] || "";
+  const mouth = { sleep: `<ellipse cx="100" cy="138" rx="7" ry="5" fill="#1b1f2e"/>`, sad: `<path d="M86 142q14-12 28 0" stroke="#1b1f2e" stroke-width="5" fill="none" stroke-linecap="round"/>` }[mood]
+    || `<path d="M88 138q12 8 24 0" stroke="#1b1f2e" stroke-width="5" fill="none" stroke-linecap="round"/>`;
+  const extra = {
+    confused: `<text x="150" y="58" class="m-q">?</text><text x="28" y="74" class="m-q m-q2">?</text>`,
+    dizzy: `<g class="m-stars"><text x="150" y="56" class="m-s">✦</text><text x="36" y="60" class="m-s">✦</text><text x="96" y="34" class="m-s">✦</text></g>`,
+    sleep: `<text x="146" y="62" class="m-z">z</text><text x="162" y="42" class="m-z m-z2">Z</text>`,
+    sad: `<path d="M140 96q6 10 0 16q-6-6 0-16z" fill="#5aa9ff"/>`,
+    lock: `<g transform="translate(140 30)"><rect x="0" y="18" width="34" height="28" rx="6" fill="#FFCB05" stroke="#1b1f2e" stroke-width="4"/><path d="M7 18v-6a10 10 0 0 1 20 0v6" fill="none" stroke="#1b1f2e" stroke-width="4"/></g>`,
+  }[mood] || "";
+  return `<svg class="mascot" viewBox="0 0 200 200" aria-hidden="true">
+    <ellipse cx="100" cy="186" rx="52" ry="8" fill="rgb(0 0 0 / .12)"/>
+    <g class="m-body">
+      <circle cx="100" cy="112" r="70" fill="#fff" stroke="#1b1f2e" stroke-width="6"/>
+      <path d="M30 112a70 70 0 0 1 140 0z" fill="#E3350D" stroke="#1b1f2e" stroke-width="6" stroke-linejoin="round"/>
+      <rect x="30" y="106" width="140" height="12" fill="#1b1f2e"/>
+      <circle cx="100" cy="112" r="15" fill="#fff" stroke="#1b1f2e" stroke-width="6"/>
+      <g transform="translate(0 38)">${eyes}</g>
+      <g transform="translate(0 26)">${mouth}</g>
+      <ellipse cx="58" cy="156" rx="9" ry="5" fill="#ffb3a7" opacity=".8"/><ellipse cx="142" cy="156" rx="9" ry="5" fill="#ffb3a7" opacity=".8"/>
+    </g>${extra}</svg>`;
 }
+
+// Qué pasó, por código de error (título, descripción y expresión de la mascota).
+const ERRORS = {
+  offline: { title: "Sin internet", desc: "Tu dispositivo no tiene conexión. Revisa tu Wi-Fi o datos móviles y vuelve a intentar.", mood: "dizzy" },
+  network: { title: "No pudimos llegar a la API", desc: "El servidor de TCGask no respondió. Puede estar apagado o la URL base en Ajustes es incorrecta.", mood: "dizzy" },
+  no_key: { title: "Necesitas una llave", desc: "Para usar TCGask necesitas una llave de acceso. Regístrate gratis en Ajustes, solo toma un momento.", mood: "lock" },
+  400: { title: "Solicitud inválida", desc: "Algún dato que enviamos no es válido. Revisa lo que escribiste e intenta de nuevo.", mood: "confused" },
+  401: { title: "Llave no válida", desc: "Tu llave falta, expiró o fue revocada. Guarda otra llave o crea una nueva en Ajustes.", mood: "lock" },
+  404: { title: "No encontrada", desc: "La carta o expansión que buscas no existe en TCGdex. Revisa el id o busca por nombre.", mood: "confused" },
+  bad_file: { title: "Formato no soportado", desc: "Solo se pueden escanear imágenes JPEG, PNG o WebP. Elige otra foto.", mood: "confused" },
+  413: { title: "Imagen muy pesada", desc: "La foto pasa de 5 MB. Toma la foto de nuevo o elige una más ligera.", mood: "sad" },
+  422: { title: "No pudimos identificar la carta", desc: "El OCR no leyó la carta con suficiente confianza. Usa buena luz, evita reflejos y que se vean el nombre y el número.", mood: "confused" },
+  429: { title: "Demasiadas solicitudes", desc: "Se superó el límite de 60 solicitudes por minuto de tu llave. Espera un momento y vuelve a intentar.", mood: "sleep" },
+  500: { title: "Error interno", desc: "Algo falló dentro del servidor de TCGask. Intenta de nuevo en unos minutos.", mood: "sad" },
+  502: { title: "TCGdex falló", desc: "La fuente de datos (TCGdex) respondió con error y no había datos de respaldo. Intenta más tarde.", mood: "sad" },
+  503: { title: "Servicio no disponible", desc: "Uno de los servicios de TCGask está caído o en mantenimiento. Intenta de nuevo en unos minutos.", mood: "sleep" },
+  504: { title: "Tiempo agotado", desc: "El servicio tardó demasiado en responder. Puede estar saturado; intenta de nuevo.", mood: "sleep" },
+};
+const DEFAULT_ERROR = { title: "Algo salió mal", desc: "Ocurrió un error inesperado. Intenta de nuevo.", mood: "confused" };
+
+const errScreen = $("#errorScreen");
+let errTimer = null;
+
+/** Muestra la pantalla de error. `retry`: función para reintentar (opcional). */
+function showError(err, retry) {
+  if (!(err instanceof ApiError)) err = new ApiError(-1, "client_error", err?.message || String(err));
+  const info = ERRORS[err.code] || ERRORS[err.status] || (err.status >= 500 ? ERRORS[500] : DEFAULT_ERROR);
+  const needsKey = err.status === 401;
+  if ($("#sheet").open) $("#sheet").close();
+  clearInterval(errTimer);
+
+  $("#errMascot").innerHTML = mascot(info.mood);
+  $("#errCode").textContent = err.status > 0 ? err.status : "!";
+  $("#errSlug").textContent = err.code;
+  $("#errTitle").textContent = info.title;
+  $("#errDesc").textContent = info.desc;
+  // El mensaje del servidor solo se muestra si agrega algo a la descripción.
+  const detail = err.message && !["network", "offline", "no_key"].includes(err.code) ? err.message : "";
+  $("#errDetail").textContent = detail ? `Detalle: ${detail}` : "";
+  $("#errDetail").hidden = !detail;
+  $("#errReq").textContent = err.requestId ? `ID de solicitud: ${err.requestId}` : "";
+
+  const primary = $("#errPrimary");
+  primary.disabled = false;
+  if (needsKey) { primary.textContent = "Ir a Ajustes"; primary.onclick = () => { hideError(); location.hash = "ajustes"; }; }
+  else if (retry) { primary.textContent = "Reintentar"; primary.onclick = () => { hideError(); retry(); }; }
+  else { primary.textContent = err.status === 422 || err.status === 413 ? "Tomar otra foto" : "Entendido"; primary.onclick = hideError; }
+  $("#errSecondary").hidden = !(needsKey || retry);
+
+  // 429: cuenta regresiva con Retry-After antes de permitir reintentar.
+  const wait = err.status === 429 ? parseInt(err.retryAfter) || 0 : 0;
+  if (wait > 0 && retry) {
+    let left = wait;
+    const label = () => { primary.textContent = left > 0 ? `Reintentar en ${left} s` : "Reintentar"; primary.disabled = left > 0; };
+    label();
+    errTimer = setInterval(() => { left--; label(); if (left <= 0) clearInterval(errTimer); }, 1000);
+  }
+
+  errScreen.className = `error-screen ${err.status >= 500 || err.status === 0 ? "server" : ""}`;
+  errScreen.hidden = false;
+  primary.focus();
+}
+
+function hideError() {
+  clearInterval(errTimer);
+  errScreen.hidden = true;
+}
+$("#errSecondary").addEventListener("click", hideError);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !errScreen.hidden) hideError(); });
 
 // Precio principal de una carta: TCGplayer (mercado) en USD y Cardmarket (tendencia) en EUR.
 function mainPrices(p) {
@@ -149,7 +240,7 @@ async function openCard(id, lang = state.lang, extra = {}) {
     renderDetail(card, prices, lang, extra.recognition);
   } catch (err) {
     sheet.close();
-    showError(err);
+    showError(err, () => openCard(id, lang, extra));
   }
 }
 
@@ -288,12 +379,12 @@ $("#colSort").addEventListener("change", renderCollection);
 $("#refreshPrices").addEventListener("click", async () => {
   const btn = $("#refreshPrices");
   if (!state.collection.length || btn.classList.contains("spin")) return;
-  if (!state.key) { toast(`Necesitas una llave. <a href="#ajustes">Ir a Ajustes</a>`, "error"); return; }
+  if (!state.key) { showError(new ApiError(401, "no_key", "")); return; }
   btn.classList.add("spin");
   let ok = 0;
   for (const item of state.collection.slice(0, 50)) {
     try { Object.assign(item, priceFields(await api(`/cards/${encodeURIComponent(item.id)}/prices`))); ok++; }
-    catch (e) { if (e.status === 429 || e.status === 401) { showError(e); break; } }
+    catch (e) { if (e.status === 429 || e.status === 401 || e.status === 0) { showError(e, () => $("#refreshPrices").click()); break; } }
   }
   saveCollection();
   renderCollection();
@@ -353,7 +444,7 @@ async function runSearch() {
     more.classList.toggle("hidden", page * PAGE >= data.total);
   } catch (err) {
     $(".loading", grid)?.remove();
-    showError(err);
+    showError(err, runSearch);
   }
 }
 $("#searchMore").addEventListener("click", () => { state.search.page++; runSearch(); });
@@ -374,7 +465,7 @@ async function loadSets(reset) {
     renderSets();
   } catch (err) {
     grid.innerHTML = "";
-    showError(err);
+    showError(err, () => loadSets(reset));
   }
 }
 
@@ -503,12 +594,12 @@ $("#scanFile").addEventListener("change", async (e) => {
   const file = e.target.files[0];
   e.target.value = "";
   if (!file) return;
-  if (!/^image\/(jpeg|png|webp)$/.test(file.type)) { toast("Usa una imagen JPEG, PNG o WebP.", "error"); return; }
+  if (!/^image\/(jpeg|png|webp)$/.test(file.type)) { showError(new ApiError(415, "bad_file", `Archivo de tipo ${file.type || "desconocido"}.`)); return; }
   scan(await shrink(file));
 });
 
 async function scan(file) {
-  if (!state.key) { toast(`Necesitas una llave para escanear. <a href="#ajustes">Ir a Ajustes</a>`, "error", 5000); return; }
+  if (!state.key) { showError(new ApiError(401, "no_key", "")); return; }
   const shutter = $("#shutter"), br = $("#brackets"), pill = $("#namePill"), frozen = $("#frozen");
   const thumb = URL.createObjectURL(file);
   frozen.src = thumb;
@@ -538,11 +629,10 @@ async function scan(file) {
   } catch (err) {
     Object.assign(entry, { status: "failed", error: err.status === 422 ? "No identificada" : "Error" });
     br.className = "brackets fail";
-    if (err.status === 422) {
-      pill.textContent = "No pudimos identificarla. Intenta con más luz y sin reflejos.";
-      pill.className = "name-pill bad";
-      pill.onclick = null;
-    } else showError(err);
+    pill.textContent = err.status === 422 ? "No identificada. Toca el botón para intentar otra vez." : `Error ${err.status || ""}`.trim();
+    pill.className = "name-pill bad";
+    pill.onclick = () => showError(err);
+    showError(err, err.status === 413 || err.status === 422 ? null : () => scan(file));
     $("#scanHint").textContent = "Coloca la carta dentro del marco y toca el botón";
   } finally {
     saveScans();

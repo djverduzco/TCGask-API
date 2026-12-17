@@ -2,7 +2,7 @@
    - Archivos de la app: se sirven del caché y se actualizan en segundo plano.
    - Imágenes de cartas (TCGdex): caché con límite de entradas.
    - La API nunca se guarda en caché: los precios y las llaves siempre van a la red. */
-const VERSION = "tcgask-v1";
+const VERSION = "tcgask-v2";
 const SHELL = ["./", "index.html", "styles.css", "app.js", "manifest.json", "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png"];
 const IMG_CACHE = "tcgask-img-v1";
 const IMG_LIMIT = 300;

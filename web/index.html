@@ -254,6 +254,23 @@
     <div id="sheetBody"></div>
   </dialog>
 
+  <!-- Pantalla de error: código, qué pasó y qué hacer -->
+  <div id="errorScreen" class="error-screen" role="alertdialog" aria-modal="true" aria-labelledby="errTitle" aria-describedby="errDesc" hidden>
+    <div class="err-card">
+      <div id="errMascot"></div>
+      <div class="err-code"><span id="errCode">!</span></div>
+      <code id="errSlug" class="err-slug"></code>
+      <h2 id="errTitle">Algo salió mal</h2>
+      <p id="errDesc"></p>
+      <p id="errDetail" class="err-detail" hidden></p>
+      <div class="err-actions">
+        <button class="btn primary block" id="errPrimary">Entendido</button>
+        <button class="btn ghost block" id="errSecondary" hidden>Cerrar</button>
+      </div>
+      <small id="errReq" class="err-req"></small>
+    </div>
+  </div>
+
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="app.js"></script>
