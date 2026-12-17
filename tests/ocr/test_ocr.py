@@ -223,6 +223,60 @@ def test_real_photos_dialga(photo):
     assert final_confidence(rec.confidence, False, name_exact=rec.name == "Dialga") >= 0.70
 
 
+@pytest.mark.skipif(not __import__("shutil").which("tesseract"), reason="Tesseract no está instalado")
+@pytest.mark.parametrize(
+    ("photo", "species"),
+    [
+        ("lycanroc_mano.jpg", "Lycanroc"),  # el contorno detectado deja fuera el nombre
+        ("torterra_ex_mano.jpg", "Torterra"),  # holográfica, el nombre se lee 'Torterra(s'
+        ("illumise_mano.jpg", "Illumise"),  # se lee 'lllumise'
+        ("abra_mano.jpg", "Abra"),  # nombre corto; la ventana fija leía 'RE El'
+    ],
+)
+def test_real_photos_in_hand_use_species_list(photo, species):
+    """Fotos reales de cartas en la mano: el nombre se corrige con la lista de especies."""
+    from pathlib import Path
+
+    from ocr_service.vision.reader import TesseractReader
+
+    img = cv2.imread(str(Path(__file__).parent / "fixtures" / photo))
+    candidates = TesseractReader("spa+eng").read_candidates(img)
+    assert candidates and candidates[0].name == species, candidates
+    assert candidates[0].confidence >= 0.35
+
+
+def test_snap_corrects_ocr_noise_to_species():
+    from ocr_service.vision.species import snap, snap_name
+
+    assert snap("lllumise")[0] == "Illumise"
+    assert snap("Torterra(s")[0] == "Torterra"
+    assert snap("Lycanro")[0] == "Lycanroc"
+    assert snap("BA")[0] is None
+    assert snap("durante")[0] is None  # palabra común, no 'Durant'
+    assert snap("nicky")[0] is None  # palabra corta: necesita más parecido
+    assert snap_name("Charizard ex") == ("Charizard ex", 1.0)
+    assert snap_name("Mr. Mime")[0] == "Mr. Mime"
+
+
+def test_with_species_drops_garbage_and_keeps_trainers():
+    from ocr_service.vision.reader import with_species
+
+    garbage = Recognition("BA Sico", None, 0.88, True)
+    page = [("Volcanion", 0.6, 100.0)]
+    result = with_species([garbage], page, "031/159", 0.3)
+    assert [(r.name, r.number) for r in result] == [("Volcanion", "031/159")]
+    # Una carta de Entrenador no es una especie: se conserva la lectura original.
+    trainer = Recognition("Profesora", None, 0.9, True)
+    assert with_species([trainer], [], None, 0.0)[0].name == "Profesora"
+
+
+def test_pick_number_drops_neighbour_letters_but_keeps_real_prefixes():
+    from ocr_service.vision.reader import pick_number
+
+    assert pick_number([("ES090/162", 0.8)])[0] == "090/162"
+    assert pick_number([("TG05/TG30", 0.8)])[0] == "TG05/TG30"
+
+
 @respx.mock
 def test_scan_drops_trailing_noise_word_when_searching():
     noisy = Recognition(name="Dialga Fo", number=None, confidence=0.80, card_detected=True)

@@ -247,10 +247,16 @@ Si el OCR no llega a 0.35 (`MIN_OCR_CONFIDENCE`) o la confianza final no llega a
 la respuesta es 422 `low_confidence`. La respuesta incluye `ocr_confidence` y `number_verified` para depurar.
 El umbral era 0.80 en la Etapa 3 (RNF-E3-10); se bajó a 0.70 tras probar con fotos reales.
 
+**Corrección con la lista de especies.** El nombre leído se compara con los 1,025 Pokémon
+(`src/ocr_service/data/pokemon_names.txt`, nombres en español e inglés): `lllumise` → Illumise, `Torterra(s` → Torterra.
+Además se lee el texto de toda la foto y se toma la especie escrita con letra más grande, lo que rescata cartas cuyo
+contorno no se detecta bien (en la mano, con reflejos). Si alguna lectura es una especie, se descartan las que no
+lo son ('BA Sico'); las cartas de Entrenador y Energía conservan la lectura original.
+
 ## Limitaciones conocidas
 
 - La búsqueda por nombre en TCGdex no devuelve la rareza ni el nombre de la expansión en la lista; se obtienen en el detalle.
-- El OCR funciona mejor con fotos de frente, buena luz y fondo liso. Con la carta en ángulo puede leer el nombre incompleto ("Dial") o fallar el número; en ese caso se elige la primera coincidencia del catálogo, que puede ser otra versión de la misma carta. El OCR tarda unos 2 s (las lecturas de Tesseract se ejecutan en paralelo); la respuesta incluye `timings` con los milisegundos de cada etapa. Si el nombre está tapado (por ejemplo, por una moneda), la carta no se identifica. Las cartas en español dependen de que TCGdex tenga esa expansión en español; si no, se reintenta en inglés.
+- El OCR funciona mejor con fotos de frente, buena luz y fondo liso. Con la carta en ángulo puede leer el nombre incompleto ("Dial") o fallar el número; en ese caso se elige la primera coincidencia del catálogo, que puede ser otra versión de la misma carta (pasa con números pequeños o borrosos, como `090/162` en fotos con poca luz). El OCR tarda unos 4-6 s (las lecturas de Tesseract se ejecutan en paralelo); la respuesta incluye `timings` con los milisegundos de cada etapa. Si el nombre está tapado (por ejemplo, por una moneda), la carta no se identifica. Las cartas en español dependen de que TCGdex tenga esa expansión en español; si no, se reintenta en inglés.
 - El circuit breaker vive en la memoria de cada réplica del gateway.
 - Idiomas: el escaneo lee español e inglés automáticamente (Tesseract `spa+eng`; si la carta no aparece en el idioma
   de `lang`, se busca en el otro). Las cartas en japonés no se reconocen.

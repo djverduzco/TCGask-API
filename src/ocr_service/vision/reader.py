@@ -19,7 +19,10 @@ import pytesseract
 
 from tcgask_common.errors import ApiError
 
-from .detector import card_candidates, crop_regions, name_regions, preprocess_variants
+import cv2
+
+from .detector import card_candidates, name_regions, number_regions, preprocess_variants
+from .species import snap, snap_name
 
 logger = logging.getLogger("ocr")
 
@@ -33,6 +36,7 @@ NOT_NAME = {"BASIC", "BÁSICO", "BASICO", "STAGE", "FASE", "ETAPA", "PS", "HP", 
 NAME_TOKEN = re.compile(r"^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ'.\-]{2,}$")
 _STRIP = " .,:;|=_-—~*‘’“”'\"«»()[]{}!¡?¿"
 MIN_WORD_CONF = 0.30  # Tesseract da confianzas bajas en fotos borrosas aunque lea bien
+PAGE_HIT_CONF = 0.6  # confianza mínima de una especie encontrada en la foto completa
 NEXT_WORD_CONF = 0.6  # palabras después de la primera ('ex', 'V', 'Mime') necesitan más confianza
 
 
@@ -58,6 +62,49 @@ def _words(image: np.ndarray, lang: str, psm: int) -> list[tuple[str, float]]:
         for t, c in zip(data["text"], data["conf"])
         if t.strip() and float(c) >= 0
     ]
+
+
+def _boxes(image: np.ndarray, lang: str, psm: int) -> list[tuple[str, float, int]]:
+    """Como _words, pero con la altura de cada palabra (el nombre es el texto más grande)."""
+    try:
+        data = pytesseract.image_to_data(
+            image, lang=lang, config=f"--psm {psm}", output_type=pytesseract.Output.DICT
+        )
+    except pytesseract.TesseractError as exc:
+        logger.warning("Tesseract falló en la lectura de página: %s", exc)
+        return []
+    return [
+        (t.strip(), float(c) / 100, int(h))
+        for t, c, h in zip(data["text"], data["conf"], data["height"])
+        if t.strip() and float(c) >= 0
+    ]
+
+
+def page_hits(words: list[tuple[str, float, int]]) -> list[tuple[str, float, float]]:
+    """Especies encontradas en el texto de toda la foto: (especie, confianza, puntaje).
+
+    El nombre de la carta es el texto más grande que corresponde a una especie, así que
+    el puntaje es la altura de la palabra por su parecido con la especie. Se ignoran las
+    especies mucho más pequeñas que la mayor (p. ej. 'Evoluciona de Rockruff').
+    """
+    hits: dict[str, tuple[float, float]] = {}
+    for text, conf, height in words:
+        species, ratio = snap(text.strip(_STRIP))
+        if species is None:
+            continue
+        score = height * ratio**3  # un parecido exacto pesa mucho más que uno aproximado
+        # Tesseract da poca confianza a letras grandes con reflejos aunque las lea bien;
+        # el parecido con una especie real es evidencia por sí mismo.
+        confidence = max(conf, PAGE_HIT_CONF * ratio)
+        if species not in hits:
+            hits[species] = (confidence, score)
+        else:  # la misma especie leída en varias páginas suma
+            hits[species] = (max(confidence, hits[species][0]), hits[species][1] + score)
+    if not hits:
+        return []
+    top = max(score for _, score in hits.values())
+    found = [(name, round(conf, 2), score) for name, (conf, score) in hits.items() if score >= 0.6 * top]
+    return sorted(found, key=lambda hit: hit[2], reverse=True)
 
 
 def pick_name(words: list[tuple[str, float]]) -> tuple[str | None, float]:
@@ -114,8 +161,22 @@ def pick_number(words: list[tuple[str, float]]) -> tuple[str | None, float]:
         for candidate in (text, joined):
             match = NUMBER_RE.search(candidate.upper())
             if match:
-                return f"{match.group(1)}/{match.group(2)}", conf
+                return f"{_clean_prefix(match.group(1))}/{_clean_prefix(match.group(2))}", conf
     return None, 0.0
+
+
+# Prefijos reales de numeración (Trainer Gallery, Galarian Gallery, promos...). Otras
+# letras pegadas al número son texto vecino: 'TEF ES 090/162' se lee 'ES090/162'.
+NUMBER_PREFIXES = ("SWSH", "HGSS", "TG", "GG", "SV", "RC", "SM", "XY", "BW", "DP", "SH")
+
+
+def _clean_prefix(part: str) -> str:
+    letters = part.rstrip("0123456789")
+    digits = part[len(letters) :]
+    if not letters or not digits:
+        return part
+    known = next((p for p in NUMBER_PREFIXES if letters.endswith(p)), None)
+    return f"{known}{digits}" if known else digits
 
 
 def clean_name(raw: str) -> str | None:
@@ -145,8 +206,28 @@ class TesseractReader:
         ]
 
     def _number_jobs(self, card: np.ndarray) -> list:
-        region = crop_regions(card)["number"]
-        return [_POOL.submit(_words, v, "eng", psm) for v in preprocess_variants(region)[:2] for psm in (11, 6)]
+        # Zona inferior completa y la esquina inferior izquierda ampliada (donde va el
+        # número en las cartas recientes: 'TEF ES 090/162').
+        return [
+            _POOL.submit(_words, v, "eng", psm)
+            for region in number_regions(card)
+            for v in preprocess_variants(region)[:2]
+            for psm in (11, 6)
+        ]
+
+    def _page_jobs(self, image: np.ndarray, card: np.ndarray) -> list:
+        """Lectura de toda la foto (y de la carta enderezada) sin ventanas fijas.
+
+        Sirve cuando el contorno de la carta no se detecta bien (mano, reflejos, fondo
+        con bordes): el nombre se busca en todo el texto y se corrige con la lista de
+        especies.
+        """
+        portrait = image if image.shape[0] >= image.shape[1] else cv2.rotate(image, cv2.ROTATE_90_CLOCKWISE)
+        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+        gray = cv2.cvtColor(portrait, cv2.COLOR_BGR2GRAY)
+        # Gris normal y con contraste local (CLAHE): cada uno rescata fotos distintas.
+        pages = [gray, clahe.apply(gray), cv2.cvtColor(card, cv2.COLOR_BGR2GRAY)]
+        return [_POOL.submit(_boxes, page, self.lang, 11) for page in pages]
 
     def _best_name(self, jobs: list) -> tuple[str | None, float]:
         reads = []
@@ -182,9 +263,10 @@ class TesseractReader:
             scored.append((score, card, detected))
         scored.sort(key=lambda item: item[0], reverse=True)
 
-        # 2) Lectura completa (nombre y número en paralelo) de las dos mejores. Se
-        #    devuelven todas las lecturas distintas: el catálogo decide cuál es real.
+        # 2) Lectura completa (nombre y número en paralelo) de las dos mejores, y lectura
+        #    de toda la foto. Se devuelven las lecturas distintas: el catálogo decide.
         deep = [(detected, self._name_jobs(card), self._number_jobs(card)) for _, card, detected in scored[:2]]
+        page_jobs = self._page_jobs(image, scored[0][1])
         results: list[Recognition] = []
         for detected, name_jobs, number_jobs in deep:
             name, name_conf = self._best_name(name_jobs)
@@ -194,10 +276,42 @@ class TesseractReader:
             # El nombre identifica la carta; el número solo la desambigua y se verifica
             # después contra el catálogo, por eso no entra en esta confianza.
             results.append(Recognition(name, number, round(name_conf, 2), detected, round(number_conf, 2)))
-        results.sort(key=lambda r: r.confidence, reverse=True)
+
+        page_words = [word for job in page_jobs for word in job.result()]
+        page_number, page_number_conf = pick_number([(t, c) for t, c, _ in page_words])
+        results = with_species(results, page_hits(page_words), page_number, page_number_conf)
         logger.info("OCR candidatos: %s (%.1f s)", results, time.perf_counter() - start)
         return results
 
     def read(self, image: np.ndarray) -> Recognition:
         candidates = self.read_candidates(image)
         return candidates[0] if candidates else Recognition(None, None, 0.0, False)
+
+
+def with_species(
+    results: list[Recognition], hits: list[tuple[str, float, float]], number: str | None, number_conf: float
+) -> list[Recognition]:
+    """Corrige los nombres con la lista de especies y agrega las encontradas en la foto.
+
+    Si alguna lectura corresponde a un Pokémon, se descartan las que no (basura como
+    'BA Sico'). Si ninguna corresponde (Entrenador, Energía), se dejan como estaban.
+    """
+    snapped: list[Recognition] = []
+    for rec in results:
+        species, ratio = snap_name(rec.name)
+        if species:
+            snapped.append(
+                Recognition(species, rec.number, round(rec.confidence * ratio, 2), rec.card_detected, rec.number_confidence)
+            )
+    for species, conf, _ in hits[:2]:
+        if not any(r.name.split()[0].lower() == species.lower() for r in snapped):
+            snapped.append(Recognition(species, None, conf, False))
+    chosen = snapped or results
+    unique: dict[str, Recognition] = {}
+    for rec in chosen:
+        if rec.number is None and number:  # número leído en la foto completa
+            rec = Recognition(rec.name, number, rec.confidence, rec.card_detected, round(number_conf, 2))
+        key = rec.name.lower()
+        if key not in unique or rec.confidence > unique[key].confidence:
+            unique[key] = rec
+    return sorted(unique.values(), key=lambda r: r.confidence, reverse=True)
