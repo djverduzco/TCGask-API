@@ -21,6 +21,7 @@ redis
 # OCR e imagen
 opencv-python-headless
 pytesseract
+tesserocr; sys_platform == "linux"  # Tesseract en memoria (4x más rápido); en Windows se usa pytesseract
 pillow
 numpy
 

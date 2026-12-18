@@ -6,9 +6,11 @@ ilustrador, etc.).
 """
 
 import logging
+import glob
 import os
 import re
 import shutil
+import threading
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -17,6 +19,12 @@ from typing import Protocol
 
 import numpy as np
 import pytesseract
+from PIL import Image
+
+try:  # Tesseract en memoria (Linux/Docker). En Windows se usa el ejecutable con pytesseract.
+    import tesserocr
+except ImportError:  # pragma: no cover
+    tesserocr = None
 
 from tcgask_common.errors import ApiError
 
@@ -57,10 +65,57 @@ class CardReader(Protocol):
     def read(self, image: np.ndarray) -> Recognition: ...
 
 
+def _tessdata_path() -> str | None:
+    """Carpeta tessdata del sistema (la de los paquetes tesseract-ocr-spa/eng)."""
+    if os.environ.get("TESSDATA_PREFIX"):
+        return os.environ["TESSDATA_PREFIX"]
+    for folder in glob.glob("/usr/share/tesseract-ocr/*/tessdata") + ["/usr/share/tessdata"]:
+        if os.path.isfile(os.path.join(folder, "eng.traineddata")):
+            return folder
+    return None
+
+
+_TESSDATA = _tessdata_path() if tesserocr is not None else None
+_IN_MEMORY = _TESSDATA is not None  # sin tessdata del sistema se usa el ejecutable
+_LOCAL = threading.local()
+
+
+def _api(lang: str):
+    """Motor de Tesseract en memoria, uno por hilo e idioma (tesserocr no es seguro entre
+    hilos). Se crea una vez y se reutiliza: evita lanzar un proceso y cargar el modelo
+    del idioma en cada lectura, que era ~80 % del tiempo del escaneo."""
+    engines = getattr(_LOCAL, "engines", None)
+    if engines is None:
+        engines = _LOCAL.engines = {}
+    if lang not in engines:
+        engines[lang] = tesserocr.PyTessBaseAPI(path=_TESSDATA, lang=lang)
+    return engines[lang]
+
+
+def _tsv(image: np.ndarray, lang: str, psm: int) -> dict[str, list]:
+    """Lo mismo que pytesseract.image_to_data(..., output_type=DICT)."""
+    if not _IN_MEMORY:
+        return pytesseract.image_to_data(
+            image, lang=lang, config=f"--psm {psm}", output_type=pytesseract.Output.DICT
+        )
+    api = _api(lang)
+    api.SetPageSegMode(psm)
+    api.SetImage(Image.fromarray(image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2RGB)))
+    api.SetSourceResolution(70)  # igual que la línea de comandos con imágenes sin DPI
+    rows = [line.split("\t") for line in api.GetTSVText(0).splitlines()]
+    api.Clear()
+    keys = ["level", "page_num", "block_num", "par_num", "line_num", "word_num", "left", "top", "width", "height", "conf", "text"]
+    data: dict[str, list] = {key: [] for key in keys}
+    for row in rows:
+        if len(row) < len(keys):
+            row = row + [""] * (len(keys) - len(row))
+        for key, value in zip(keys, row):
+            data[key].append(value)
+    return data
+
+
 def _words(image: np.ndarray, lang: str, psm: int) -> list[tuple[str, float]]:
-    data = pytesseract.image_to_data(
-        image, lang=lang, config=f"--psm {psm}", output_type=pytesseract.Output.DICT
-    )
+    data = _tsv(image, lang, psm)
     return [
         (t.strip(), float(c) / 100)
         for t, c in zip(data["text"], data["conf"])
@@ -72,10 +127,8 @@ def _boxes(image: np.ndarray, lang: str, psm: int) -> list[tuple[str, float, int
     """Como _words, pero con la caja de cada palabra: (texto, confianza, alto, x, y, ancho).
     El nombre es el texto más grande y los PS están en su mismo renglón."""
     try:
-        data = pytesseract.image_to_data(
-            image, lang=lang, config=f"--psm {psm}", output_type=pytesseract.Output.DICT
-        )
-    except pytesseract.TesseractError as exc:
+        data = _tsv(image, lang, psm)
+    except (pytesseract.TesseractError, RuntimeError) as exc:
         logger.warning("Tesseract falló en la lectura de página: %s", exc)
         return []
     return [
@@ -281,7 +334,7 @@ class TesseractReader:
 
     @staticmethod
     def available() -> bool:
-        return bool(shutil.which(pytesseract.pytesseract.tesseract_cmd))
+        return _IN_MEMORY or bool(shutil.which(pytesseract.pytesseract.tesseract_cmd))
 
     def _name_jobs(self, card: np.ndarray, windows: int | None = None, variants: int = 2) -> list:
         regions = name_regions(card)[:windows]
