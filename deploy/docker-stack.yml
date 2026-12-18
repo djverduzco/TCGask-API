@@ -59,7 +59,7 @@ services:
     networks: [backend]
     deploy:
       <<: *replicated
-      resources: { limits: { cpus: "1.0", memory: 512M } }
+      resources: { limits: { cpus: "1.0", memory: 768M } }  # un motor Tesseract en memoria por hilo
 
   postgres:
     image: postgres:16-alpine
