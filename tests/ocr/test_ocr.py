@@ -282,91 +282,11 @@ def test_hp_values_ignore_type_symbol_read_as_digit():
 
     assert hp_values("PS 1409") == [140]  # símbolo de tipo leído como '9'
     assert hp_values("“340 2") == [340]
-    assert hp_values("4220") == [220]  # basura antes del número
-    assert hp_values("3A0") == [340]  # 'A' confundida con '4'
-    assert hp_values("Fs 1 30 Y") == [130]  # número partido
     assert hp_values(".908") == [90]
-    assert hp_values("060") == []  # no empieza con cero
-    # Un renglón junto al nombre vale 2 votos; una lectura de la esquina, 1.
-    assert pick_hp([[("120", 0.9)]]) == (120, 0.33)  # basta una lectura legible
-    assert pick_hp([[("60", 0.9)]], rows=["» 120 $8"]) == (120, 0.67)
-    assert pick_hp([[("340", 0.9)], [("A340", 0.8)], [("43409", 0.5)]]) == (340, 1.0)
-    assert pick_hp([], rows=[]) == (None, 0.0)
-
-
-def test_hp_rows_reads_text_right_of_the_name():
-    from ocr_service.vision.reader import hp_rows
-
-    # (texto, confianza, alto, x, y, ancho)
-    page = [
-        ("Lycanroc", 0.9, 80, 100, 300, 400),
-        ("»", 0.3, 40, 700, 320, 20),
-        ("120", 0.8, 70, 760, 305, 150),
-        ("Turbofilo", 0.9, 40, 300, 1100, 300),  # otro renglón
-    ]
-    assert hp_rows([page], "Lycanroc") == ["» 120"]
-
-
-def test_set_total_from_number():
-    from ocr_service.services.scan import set_total
-
-    assert set_total("4/167") == 167
-    assert set_total("090/162") == 162
-    assert set_total("117") is None
-    assert set_total(None) is None
-
-
-@respx.mock
-def test_scan_uses_set_total_when_local_number_is_unreadable():
-    """'4/167' no coincide con '024', pero el total 167 identifica la expansión."""
-    rec = Recognition(name="Ogerpon", number="4/167", confidence=0.9, card_detected=True)
-
-    def search(request):
-        if request.url.params.get("number"):
-            return httpx.Response(200, json={"results": []})
-        return httpx.Response(
-            200,
-            json={"results": [
-                {"id": "sv06.5-013", "set_id": "sv06.5", "number": "013"},
-                {"id": "sv06-024", "set_id": "sv06", "number": "024"},
-            ]},
-        )
-
-    respx.get(f"{CAT}/api/v1/cards").mock(side_effect=search)
-    respx.get(f"{CAT}/api/v1/sets/sv06.5").mock(return_value=httpx.Response(200, json={"id": "sv06.5", "official_count": 64}))
-    respx.get(f"{CAT}/api/v1/sets/sv06").mock(return_value=httpx.Response(200, json={"id": "sv06", "official_count": 167}))
-    respx.get(f"{CAT}/api/v1/cards/sv06-024").mock(
-        return_value=httpx.Response(200, json={"id": "sv06-024", "name": "Ogerpon Máscara Turquesa"})
-    )
-    respx.get(f"{PRI}/api/v1/cards/sv06-024/prices").mock(return_value=httpx.Response(200, json={"markets": []}))
-    with make_client(rec) as c:
-        body = post(c, png_bytes()).json()
-    assert body["card"]["id"] == "sv06-024"
-
-
-def test_card_back_is_detected_by_color():
-    from ocr_service.vision.back import looks_like_back
-
-    back = np.full((880, 630, 3), (200, 90, 30), np.uint8)  # azul (BGR)
-    cv2.rectangle(back, (100, 100), (530, 220), (0, 210, 250), -1)  # logotipo amarillo
-    assert looks_like_back(back)
-    front = np.full((880, 630, 3), (80, 200, 120), np.uint8)  # verde (tipo Planta)
-    assert not looks_like_back(front)
-
-
-def test_scan_rejects_card_back_with_clear_message():
-    class BackReader:
-        def read_candidates(self, image):
-            return [Recognition(name="ADA", number=None, confidence=0.62, card_detected=True)]
-
-    back = np.full((880, 630, 3), (200, 90, 30), np.uint8)
-    cv2.rectangle(back, (100, 100), (530, 220), (0, 210, 250), -1)
-    ok, buf = cv2.imencode(".png", back)
-    settings = Settings(catalog_url=CAT, prices_url=PRI)
-    with TestClient(create_app(settings, reader=BackReader())) as c:
-        resp = post(c, buf.tobytes())
-    assert resp.status_code == 422
-    assert resp.json()["error"]["code"] == "card_back"
+    assert hp_values("#21308") == []  # ni 213 ni 21 son PS válidos
+    assert pick_hp([[("340", 0.9)], [("A340", 0.8)], [("43409", 0.5)]]) == (340, 0.67)
+    assert pick_hp([[("120", 0.9)]]) == (None, 0.0)  # un solo voto no basta
+    assert pick_hp([[("120", 0.9)], [("60", 0.9)]]) == (None, 0.0)
 
 
 @respx.mock

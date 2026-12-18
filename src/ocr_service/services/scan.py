@@ -24,10 +24,8 @@ from tcgask_common.errors import ApiError
 
 from ..clients.internal import InternalClient
 from ..config import Settings
-from ..vision.back import looks_like_back
 from ..vision.image_io import decode_image, validate_image
 from ..vision.reader import CardReader, Recognition
-from ..vision.species import snap
 
 logger = logging.getLogger("ocr")
 
@@ -44,14 +42,6 @@ def local_number(number: str | None) -> str | None:
         return None
     local = number.split("/")[0].strip().upper()
     return (local.lstrip("0") or "0") if local.isdigit() else local
-
-
-def set_total(number: str | None) -> int | None:
-    """'090/162' -> 162 (cartas de la expansión). Sirve aunque el número local se lea mal."""
-    if not number or "/" not in number:
-        return None
-    total = number.split("/")[1].strip()
-    return int(total) if total.isdigit() and int(total) >= 10 else None
 
 
 def final_confidence(
@@ -79,17 +69,8 @@ class ScanService:
         # OpenCV y Tesseract son CPU-bound: se ejecutan fuera del event loop.
         read_all = getattr(self.reader, "read_candidates", None)
         if read_all is not None:
-            candidates = await run_in_threadpool(read_all, image)
-        else:
-            candidates = [await run_in_threadpool(self.reader.read, image)]
-        # Si no se leyó el nombre de ningún Pokémon, puede ser el reverso de la carta:
-        # se avisa en lugar de buscar texto suelto ('ADA') en el catálogo.
-        if not any(r.name and snap(r.name.split()[0])[1] == 1.0 for r in candidates):
-            if await run_in_threadpool(looks_like_back, image):
-                raise ApiError(
-                    422, "card_back", "La foto muestra el reverso de la carta. Fotografíe el frente, donde está el nombre."
-                )
-        return candidates
+            return await run_in_threadpool(read_all, image)
+        return [await run_in_threadpool(self.reader.read, image)]
 
     async def _find_card(self, rec: Recognition, lang: str, headers: dict) -> tuple[dict | None, bool, bool]:
         """Prueba con el nombre completo y, si no hay resultados, quitando palabras del
@@ -124,31 +105,11 @@ class ScanService:
             for current in langs:
                 results = await self.client.search_cards(name, None, current, headers, hp=with_hp)
                 if results:
-                    chosen = next((r for r in results if wanted and local_number(r.get("number")) == wanted), None)
-                    if chosen is None:
-                        chosen = await self._by_set_total(results, set_total(number), current, headers) or results[0]
+                    chosen = next((r for r in results if wanted and local_number(r.get("number")) == wanted), results[0])
                     verified = wanted is not None and local_number(chosen.get("number")) == wanted
                     card = await self.client.get_card(chosen["id"], current, headers)
                     return card, verified, bool(hp and card and card.get("hp") == hp)
         return None, False, False
-
-    async def _by_set_total(
-        self, results: list[dict], total: int | None, lang: str, headers: dict
-    ) -> dict | None:
-        """Entre varias versiones, la de la expansión con ese total de cartas ('/162').
-
-        Cuando el número local es ilegible ('4/167' en vez de '024/167') el total suele
-        leerse bien y distingue la expansión."""
-        if not total or len(results) < 2:
-            return None
-        counts: dict[str, tuple[int | None, int | None]] = {}
-        for result in results[:10]:
-            set_id = result.get("set_id")
-            if not set_id or set_id in counts:
-                continue
-            info = await self.client.get_set(set_id, lang, headers) or {}
-            counts[set_id] = (info.get("official_count"), info.get("card_count"))
-        return next((r for r in results if total in counts.get(r.get("set_id"), ())), None)
 
     async def scan(self, data: bytes, lang: str, headers: dict) -> dict:
         t0 = time.perf_counter()
