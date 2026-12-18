@@ -9,6 +9,7 @@ x-service-env: &service-env
 
 services:
   gateway:
+    restart: unless-stopped  # vuelve a levantar tras reiniciar el servidor
     build: { context: ., dockerfile: docker/Dockerfile, args: { SERVICE_MODULE: gateway } }
     image: tcgask/gateway:latest
     # 8240 en el equipo -> 8000 en el contenedor. Con Cloudflare Tunnel en el mismo servidor use
@@ -25,6 +26,7 @@ services:
     depends_on: [auth, catalog, prices, ocr, redis]
 
   auth:
+    restart: unless-stopped  # vuelve a levantar tras reiniciar el servidor
     build: { context: ., dockerfile: docker/Dockerfile, args: { SERVICE_MODULE: auth_service } }
     image: tcgask/auth:latest
     environment: *service-env
@@ -33,6 +35,7 @@ services:
       redis: { condition: service_started }
 
   catalog:
+    restart: unless-stopped  # vuelve a levantar tras reiniciar el servidor
     build: { context: ., dockerfile: docker/Dockerfile, args: { SERVICE_MODULE: catalog_service } }
     image: tcgask/catalog:latest
     environment: *service-env
@@ -40,6 +43,7 @@ services:
       migrate: { condition: service_completed_successfully }
 
   prices:
+    restart: unless-stopped  # vuelve a levantar tras reiniciar el servidor
     build: { context: ., dockerfile: docker/Dockerfile, args: { SERVICE_MODULE: prices_service } }
     image: tcgask/prices:latest
     environment: *service-env
@@ -47,6 +51,7 @@ services:
       migrate: { condition: service_completed_successfully }
 
   ocr:
+    restart: unless-stopped  # vuelve a levantar tras reiniciar el servidor
     build:
       context: .
       dockerfile: docker/Dockerfile
@@ -70,6 +75,7 @@ services:
     restart: "no"
 
   postgres:
+    restart: unless-stopped  # vuelve a levantar tras reiniciar el servidor
     image: postgres:16-alpine
     environment:
       POSTGRES_DB: tcgask
@@ -83,6 +89,7 @@ services:
       retries: 10
 
   redis:
+    restart: unless-stopped  # vuelve a levantar tras reiniciar el servidor
     image: redis:7-alpine
     command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru", "--save", ""]
 
