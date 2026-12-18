@@ -49,7 +49,11 @@ _ERRORS: dict[int, tuple[str, str, str]] = {
     401: ("unauthorized", "Llave ausente, inválida, expirada o revocada.", "Falta el encabezado X-API-Key."),
     404: ("card_not_found", "La carta o el recurso no existe.", "La carta base1-999 no existe."),
     413: ("image_too_large", "La imagen supera 5 MB.", "La imagen supera 5 MB."),
-    422: ("low_confidence", "El OCR no alcanzó el umbral de confianza.", "No se pudo identificar la carta. Envíe otra fotografía."),
+    422: (
+        "low_confidence",
+        "El OCR no alcanzó el umbral de confianza (o `card_back` si la foto es el reverso de la carta).",
+        "No se pudo identificar la carta. Envíe otra fotografía.",
+    ),
     429: ("rate_limited", "Se superó el límite de solicitudes (incluye Retry-After).", "Se superaron 60 solicitudes por minuto con la misma llave."),
     502: ("upstream_error", "TCGdex respondió con error y no hay respaldo.", "TCGdex respondió con error."),
     503: ("service_unavailable", "Servicio sin réplicas disponibles o circuit breaker abierto.", "El servicio catalog no está disponible."),
