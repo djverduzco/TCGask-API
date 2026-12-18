@@ -10,8 +10,9 @@ import os
 import re
 import shutil
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 import numpy as np
@@ -21,7 +22,7 @@ from tcgask_common.errors import ApiError
 
 import cv2
 
-from .detector import card_candidates, name_regions, number_regions, preprocess_variants
+from .detector import card_candidates, hp_region, name_regions, number_regions, preprocess_variants
 from .species import snap, snap_name
 
 logger = logging.getLogger("ocr")
@@ -36,6 +37,7 @@ NOT_NAME = {"BASIC", "BÁSICO", "BASICO", "STAGE", "FASE", "ETAPA", "PS", "HP", 
 NAME_TOKEN = re.compile(r"^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ'.\-]{2,}$")
 _STRIP = " .,:;|=_-—~*‘’“”'\"«»()[]{}!¡?¿"
 MIN_WORD_CONF = 0.30  # Tesseract da confianzas bajas en fotos borrosas aunque lea bien
+MIN_HP_VOTES = 2  # lecturas que deben coincidir para usar los PS
 PAGE_HIT_CONF = 0.6  # confianza mínima de una especie encontrada en la foto completa
 NEXT_WORD_CONF = 0.6  # palabras después de la primera ('ex', 'V', 'Mime') necesitan más confianza
 
@@ -47,6 +49,8 @@ class Recognition:
     confidence: float  # 0..1, confianza del OCR en el nombre
     card_detected: bool
     number_confidence: float = 0.0
+    hp: int | None = None  # puntos de vida (PS) leídos en la esquina superior derecha
+    hp_confidence: float = 0.0
 
 
 class CardReader(Protocol):
@@ -179,6 +183,40 @@ def _clean_prefix(part: str) -> str:
     return f"{known}{digits}" if known else digits
 
 
+def hp_values(text: str) -> list[int]:
+    """PS posibles en un texto: múltiplos de 10 entre 30 y 400.
+
+    El símbolo de tipo pegado al número se lee como un dígito más ('1409', '3402',
+    '908'), por eso se prueban los primeros 3 y 2 dígitos de cada número.
+    """
+    values = []
+    for digits in re.findall(r"\d+", text):
+        for size in (3, 2):
+            value = int(digits[:size]) if len(digits) >= size else 0
+            if digits[:size].endswith("0") and 30 <= value <= 400:
+                values.append(value)
+                break
+    return values
+
+
+def pick_hp(reads: list[list[tuple[str, float]]]) -> tuple[int | None, float]:
+    """PS por votación entre las lecturas de la esquina (una por preprocesado y modo).
+
+    La confianza es la fracción de lecturas que coinciden (máximo 1.0 con 3 votos).
+    """
+    votes: Counter[int] = Counter()
+    for words in reads:
+        found = hp_values(" ".join(text for text, _ in words))
+        if found:
+            votes[found[0]] += 1
+    if not votes:
+        return None, 0.0
+    (hp, count), *rest = votes.most_common()
+    if count < MIN_HP_VOTES or (rest and rest[0][1] == count):  # un solo voto o empate: no es confiable
+        return None, 0.0
+    return hp, round(min(1.0, count / 3), 2)
+
+
 def clean_name(raw: str) -> str | None:
     name, _ = pick_name([(w, 1.0) for w in raw.split()])
     return name
@@ -214,6 +252,10 @@ class TesseractReader:
             for v in preprocess_variants(region)[:2]
             for psm in (11, 6)
         ]
+
+    def _hp_jobs(self, card: np.ndarray) -> list:
+        region = hp_region(card)
+        return [_POOL.submit(_words, v, "eng", psm) for v in preprocess_variants(region) for psm in (7, 6)]
 
     def _page_jobs(self, image: np.ndarray, card: np.ndarray) -> list:
         """Lectura de toda la foto (y de la carta enderezada) sin ventanas fijas.
@@ -265,21 +307,32 @@ class TesseractReader:
 
         # 2) Lectura completa (nombre y número en paralelo) de las dos mejores, y lectura
         #    de toda la foto. Se devuelven las lecturas distintas: el catálogo decide.
-        deep = [(detected, self._name_jobs(card), self._number_jobs(card)) for _, card, detected in scored[:2]]
+        deep = [
+            (detected, self._name_jobs(card), self._number_jobs(card), self._hp_jobs(card))
+            for _, card, detected in scored[:2]
+        ]
         page_jobs = self._page_jobs(image, scored[0][1])
         results: list[Recognition] = []
-        for detected, name_jobs, number_jobs in deep:
+        photo_hp: tuple[int | None, float] = (None, 0.0)
+        for detected, name_jobs, number_jobs, hp_jobs in deep:
+            hp, hp_conf = pick_hp([job.result() for job in hp_jobs])
+            if hp and hp_conf > photo_hp[1]:
+                photo_hp = (hp, hp_conf)
             name, name_conf = self._best_name(name_jobs)
             if not name or any(r.name.lower() == name.lower() for r in results):
                 continue
             number, number_conf = self._best_number(number_jobs)
-            # El nombre identifica la carta; el número solo la desambigua y se verifica
-            # después contra el catálogo, por eso no entra en esta confianza.
-            results.append(Recognition(name, number, round(name_conf, 2), detected, round(number_conf, 2)))
+            # El nombre identifica la carta; el número y los PS solo la desambiguan y se
+            # verifican después contra el catálogo, por eso no entran en esta confianza.
+            results.append(
+                Recognition(name, number, round(name_conf, 2), detected, round(number_conf, 2), hp, hp_conf)
+            )
 
         page_words = [word for job in page_jobs for word in job.result()]
         page_number, page_number_conf = pick_number([(t, c) for t, c, _ in page_words])
         results = with_species(results, page_hits(page_words), page_number, page_number_conf)
+        if photo_hp[0]:  # los PS son de la foto: valen para cualquier lectura del nombre
+            results = [r if r.hp else replace(r, hp=photo_hp[0], hp_confidence=photo_hp[1]) for r in results]
         logger.info("OCR candidatos: %s (%.1f s)", results, time.perf_counter() - start)
         return results
 
@@ -300,9 +353,7 @@ def with_species(
     for rec in results:
         species, ratio = snap_name(rec.name)
         if species:
-            snapped.append(
-                Recognition(species, rec.number, round(rec.confidence * ratio, 2), rec.card_detected, rec.number_confidence)
-            )
+            snapped.append(replace(rec, name=species, confidence=round(rec.confidence * ratio, 2)))
     for species, conf, _ in hits[:2]:
         if not any(r.name.split()[0].lower() == species.lower() for r in snapped):
             snapped.append(Recognition(species, None, conf, False))
@@ -310,7 +361,7 @@ def with_species(
     unique: dict[str, Recognition] = {}
     for rec in chosen:
         if rec.number is None and number:  # número leído en la foto completa
-            rec = Recognition(rec.name, number, rec.confidence, rec.card_detected, round(number_conf, 2))
+            rec = replace(rec, number=number, number_confidence=round(number_conf, 2))
         key = rec.name.lower()
         if key not in unique or rec.confidence > unique[key].confidence:
             unique[key] = rec

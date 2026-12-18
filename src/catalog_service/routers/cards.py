@@ -14,13 +14,14 @@ async def search_cards(
     name: str | None = Query(default=None, min_length=2, max_length=50),
     set: str | None = Query(default=None, pattern=r"^[A-Za-z0-9.\-]{1,30}$"),
     number: str | None = Query(default=None, pattern=r"^[A-Za-z0-9]{1,10}(/[A-Za-z0-9]{1,10})?$"),
+    hp: int | None = Query(default=None, ge=10, le=500, description="Puntos de vida (PS) exactos; solo con name"),
     lang: Lang = "es",
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=20, ge=1, le=100),
     catalog: CatalogService = Depends(get_catalog),
 ):
     """Busca cartas por nombre, expansión o número de colección."""
-    return await catalog.search_cards(name, set, number, lang, page, limit)
+    return await catalog.search_cards(name, set, number, lang, page, limit, hp)
 
 
 @router.get("/{card_id}", response_model=CardDetail)

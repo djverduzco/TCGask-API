@@ -5,10 +5,14 @@ el nombre y la verificación con la carta encontrada en el catálogo.
 
     confianza = 1 - (1 - ocr) x (1 - verificación)
 
-Verificación: 0.90 si coincide el número leído, 0.75 si el nombre leído es
-exactamente el de la carta y 0.40 si solo coincide en parte. Así, un nombre leído
-con poca confianza (fotos borrosas) pero que existe tal cual en el catálogo pasa
-el umbral, y una lectura parcial necesita un OCR más seguro.
+Verificación: 0.90 si coincide el número leído; si no, 0.85 si coinciden el nombre
+exacto y los PS, 0.75 si solo el nombre exacto, 0.60 si coinciden los PS con un
+nombre parcial y 0.40 si solo el nombre en parte. Así, un nombre leído con poca
+confianza (fotos borrosas) pero que existe tal cual en el catálogo pasa el umbral,
+y una lectura parcial necesita un OCR más seguro.
+
+Los PS (puntos de vida) también sirven para elegir la versión de la carta cuando el
+número no se puede leer: 'Torterra' con 340 PS es la Torterra ex, no otra Torterra.
 """
 
 import logging
@@ -26,7 +30,9 @@ from ..vision.reader import CardReader, Recognition
 logger = logging.getLogger("ocr")
 
 VERIFIED = 0.90
+NAME_EXACT_HP = 0.85
 NAME_EXACT = 0.75
+NAME_HP = 0.60
 NAME_ONLY = 0.40
 
 
@@ -38,8 +44,15 @@ def local_number(number: str | None) -> str | None:
     return (local.lstrip("0") or "0") if local.isdigit() else local
 
 
-def final_confidence(ocr_confidence: float, number_verified: bool, name_exact: bool = False) -> float:
-    match = VERIFIED if number_verified else (NAME_EXACT if name_exact else NAME_ONLY)
+def final_confidence(
+    ocr_confidence: float, number_verified: bool, name_exact: bool = False, hp_verified: bool = False
+) -> float:
+    if number_verified:
+        match = VERIFIED
+    elif name_exact:
+        match = NAME_EXACT_HP if hp_verified else NAME_EXACT
+    else:
+        match = NAME_HP if hp_verified else NAME_ONLY
     return round(min(0.99, 1 - (1 - ocr_confidence) * (1 - match)), 2)
 
 
@@ -59,7 +72,7 @@ class ScanService:
             return await run_in_threadpool(read_all, image)
         return [await run_in_threadpool(self.reader.read, image)]
 
-    async def _find_card(self, rec: Recognition, lang: str, headers: dict) -> tuple[dict | None, bool]:
+    async def _find_card(self, rec: Recognition, lang: str, headers: dict) -> tuple[dict | None, bool, bool]:
         """Prueba con el nombre completo y, si no hay resultados, quitando palabras del
         final (el OCR a veces agrega ruido: 'Dialga Fo')."""
         words = rec.name.split()
@@ -67,15 +80,15 @@ class ScanService:
             name = " ".join(words[:size])
             if len(name) < 3:
                 break
-            found = await self._find_by_name(name, rec.number, lang, headers)
+            found = await self._find_by_name(name, rec.number, lang, headers, rec.hp)
             if found[0] is not None:
                 return found
-        return None, False
+        return None, False, False
 
     async def _find_by_name(
-        self, name: str, number: str | None, lang: str, headers: dict
-    ) -> tuple[dict | None, bool]:
-        """Devuelve (carta, número_verificado)."""
+        self, name: str, number: str | None, lang: str, headers: dict, hp: int | None = None
+    ) -> tuple[dict | None, bool, bool]:
+        """Devuelve (carta, número_verificado, ps_verificados)."""
         langs = [lang] + [other for other in ("es", "en") if other != lang]
         # 1) Nombre + número en todos los idiomas: identifica la versión exacta de la carta
         #    (p. ej. una expansión reciente que aún no existe en español).
@@ -83,16 +96,20 @@ class ScanService:
             for current in langs:
                 results = await self.client.search_cards(name, number, current, headers)
                 if results:
-                    return await self.client.get_card(results[0]["id"], current, headers), True
-        # 2) Solo el nombre: se toma la primera coincidencia (puede ser otra versión).
+                    card = await self.client.get_card(results[0]["id"], current, headers)
+                    return card, True, bool(hp and card and card.get("hp") == hp)
+        # 2) Nombre + PS: sin número, los PS distinguen versiones de la misma carta.
+        # 3) Solo el nombre: se toma la primera coincidencia (puede ser otra versión).
         wanted = local_number(number)
-        for current in langs:
-            results = await self.client.search_cards(name, None, current, headers)
-            if results:
-                chosen = next((r for r in results if wanted and local_number(r.get("number")) == wanted), results[0])
-                verified = wanted is not None and local_number(chosen.get("number")) == wanted
-                return await self.client.get_card(chosen["id"], current, headers), verified
-        return None, False
+        for with_hp in ([hp, None] if hp else [None]):
+            for current in langs:
+                results = await self.client.search_cards(name, None, current, headers, hp=with_hp)
+                if results:
+                    chosen = next((r for r in results if wanted and local_number(r.get("number")) == wanted), results[0])
+                    verified = wanted is not None and local_number(chosen.get("number")) == wanted
+                    card = await self.client.get_card(chosen["id"], current, headers)
+                    return card, verified, bool(hp and card and card.get("hp") == hp)
+        return None, False, False
 
     async def scan(self, data: bytes, lang: str, headers: dict) -> dict:
         t0 = time.perf_counter()
@@ -108,21 +125,21 @@ class ScanService:
 
         # Si hay varias lecturas posibles, el catálogo decide: se prueba cada una y se
         # queda la de mayor confianza final (se detiene en la primera que pasa el umbral).
-        best_match: tuple[float, dict, bool, bool, Recognition] | None = None
+        best_match: tuple[float, dict, bool, bool, bool, Recognition] | None = None
         for candidate in usable:
-            found, verified = await self._find_card(candidate, lang, headers)
+            found, verified, hp_verified = await self._find_card(candidate, lang, headers)
             if found is None:
                 continue
             exact = (found.get("name") or "").strip().lower() == candidate.name.strip().lower()
-            score = final_confidence(candidate.confidence, verified, exact)
+            score = final_confidence(candidate.confidence, verified, exact, hp_verified)
             if best_match is None or score > best_match[0]:
-                best_match = (score, found, verified, exact, candidate)
+                best_match = (score, found, verified, exact, hp_verified, candidate)
             if score >= self.settings.confidence_threshold:
                 break
         t_catalog = time.perf_counter()
         if best_match is None:
             raise ApiError(404, "card_not_found", f"No se encontró una carta con el nombre «{usable[0].name}».")
-        confidence, card, verified, name_exact, rec = best_match
+        confidence, card, verified, name_exact, hp_verified, rec = best_match
         if confidence < self.settings.confidence_threshold:
             raise ApiError(
                 422,
@@ -150,9 +167,11 @@ class ScanService:
                 "ocr_confidence": rec.confidence,
                 "number_verified": verified,
                 "name_exact": name_exact,
+                "hp_verified": hp_verified,
                 "method": "ocr",
                 "detected_name": rec.name,
                 "detected_number": rec.number,
+                "detected_hp": rec.hp,
                 "card_detected": rec.card_detected,
             },
             "notice": notice,

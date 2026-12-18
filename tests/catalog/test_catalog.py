@@ -42,6 +42,20 @@ def test_search_by_name_and_number(client):
 
 
 @respx.mock
+def test_search_by_name_and_hp_uses_tcgdex_exact_filter(client):
+    route = respx.get(f"{T}/es/cards", params={"name": "charizard", "hp": "eq:120"}).mock(
+        return_value=httpx.Response(200, json=SEARCH_CHARIZARD[:1])
+    )
+    body = client.get("/api/v1/cards", params={"name": "charizard", "hp": 120}).json()
+    assert route.called
+    assert body["total"] == 1
+
+
+def test_search_rejects_invalid_hp(client):
+    assert client.get("/api/v1/cards", params={"name": "charizard", "hp": 5}).status_code in (400, 422)
+
+
+@respx.mock
 def test_search_by_set(client):
     respx.get(f"{T}/es/sets/base1").mock(return_value=httpx.Response(200, json=SET_BASE1))
     body = client.get("/api/v1/cards", params={"set": "base1", "name": "char"}).json()

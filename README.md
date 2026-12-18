@@ -90,7 +90,7 @@ src/<servicio>/
 | 3 | POST | `/api/v1/api-keys` | Auth | Sí | 201 |
 | 4 | GET | `/api/v1/api-keys` | Auth | Sí | 200 |
 | 5 | DELETE | `/api/v1/api-keys/{keyId}` | Auth | Sí | 204 |
-| 6 | GET | `/api/v1/cards?name=&set=&number=&lang=&page=&limit=` | Catálogo | Sí | 200 |
+| 6 | GET | `/api/v1/cards?name=&set=&number=&hp=&lang=&page=&limit=` | Catálogo | Sí | 200 |
 | 7 | GET | `/api/v1/cards/{cardId}` | Catálogo | Sí | 200 |
 | 8 | GET | `/api/v1/cards/{cardId}/prices?market=` | Precios | Sí | 200 |
 | 9 | POST | `/api/v1/cards/scan` (multipart, campo `image`) | OCR | Sí | 200 |
@@ -239,12 +239,16 @@ alembic revision --autogenerate -m "descripcion"       # nueva migración tras c
 3. Se busca la carta en el catálogo con nombre y número.
    El nombre se elige por votación entre varias lecturas (una lectura cortada como "Dial" apoya a "Dialga").
 4. `confidence = 1 − (1 − OCR) × (1 − verificación)`, donde la verificación vale 0.90 si el número leído
-   coincide con el de la carta encontrada, 0.75 si el nombre coincide exactamente y 0.40 si coincide en parte.
+   coincide con el de la carta encontrada; si no, 0.85 si coinciden el nombre exacto y los PS, 0.75 si solo el
+   nombre exacto, 0.60 si coinciden los PS con un nombre parcial y 0.40 si solo coincide el nombre en parte.
+   Los PS (puntos de vida, esquina superior derecha) se leen por votación entre 6 lecturas y se usan solo si al
+   menos 2 coinciden. Cuando el número no se puede leer, la búsqueda se hace con nombre + PS para elegir la
+   versión correcta (p. ej. Torterra de 340 PS es la Torterra ex).
    Así, un nombre leído con poca confianza (foto borrosa) que existe tal cual en el catálogo sí pasa.
    Si el catálogo no encuentra el nombre, se reintenta quitando palabras del final ("Dialga Fo" → "Dialga").
 
 Si el OCR no llega a 0.35 (`MIN_OCR_CONFIDENCE`) o la confianza final no llega a 0.70 (`CONFIDENCE_THRESHOLD`),
-la respuesta es 422 `low_confidence`. La respuesta incluye `ocr_confidence` y `number_verified` para depurar.
+la respuesta es 422 `low_confidence`. La respuesta incluye `ocr_confidence`, `number_verified`, `hp_verified` y `detected_hp` para depurar.
 El umbral era 0.80 en la Etapa 3 (RNF-E3-10); se bajó a 0.70 tras probar con fotos reales.
 
 **Corrección con la lista de especies.** El nombre leído se compara con los 1,025 Pokémon

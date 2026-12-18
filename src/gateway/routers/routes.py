@@ -142,6 +142,7 @@ async def search_cards(
     name: str | None = Query(default=None, min_length=2, max_length=50, examples=["charizard"]),
     set: str | None = Query(default=None, description="Id de expansión", examples=["base1"]),
     number: str | None = Query(default=None, description="Número de colección", examples=["4/102"]),
+    hp: int | None = Query(default=None, ge=10, le=500, description="Puntos de vida (PS) exactos; solo con `name`"),
     lang: Lang = "es",
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=20, ge=1, le=100),

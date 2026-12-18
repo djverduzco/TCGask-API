@@ -277,6 +277,66 @@ def test_pick_number_drops_neighbour_letters_but_keeps_real_prefixes():
     assert pick_number([("TG05/TG30", 0.8)])[0] == "TG05/TG30"
 
 
+def test_hp_values_ignore_type_symbol_read_as_digit():
+    from ocr_service.vision.reader import hp_values, pick_hp
+
+    assert hp_values("PS 1409") == [140]  # símbolo de tipo leído como '9'
+    assert hp_values("“340 2") == [340]
+    assert hp_values(".908") == [90]
+    assert hp_values("#21308") == []  # ni 213 ni 21 son PS válidos
+    assert pick_hp([[("340", 0.9)], [("A340", 0.8)], [("43409", 0.5)]]) == (340, 0.67)
+    assert pick_hp([[("120", 0.9)]]) == (None, 0.0)  # un solo voto no basta
+    assert pick_hp([[("120", 0.9)], [("60", 0.9)]]) == (None, 0.0)
+
+
+@respx.mock
+def test_scan_uses_hp_to_choose_card_version_without_number():
+    """Sin número, 'Torterra' con 340 PS debe ser la Torterra ex, no otra Torterra."""
+    rec = Recognition(name="Torterra", number=None, confidence=0.6, card_detected=True, hp=340, hp_confidence=1.0)
+
+    def search(request):
+        if request.url.params.get("hp") == "340":
+            return httpx.Response(200, json={"results": [{"id": "sv05-012", "number": "012"}]})
+        return httpx.Response(200, json={"results": [{"id": "dp1-17", "number": "17"}]})
+
+    respx.get(f"{CAT}/api/v1/cards").mock(side_effect=search)
+    respx.get(f"{CAT}/api/v1/cards/sv05-012").mock(
+        return_value=httpx.Response(200, json={"id": "sv05-012", "name": "Torterra ex", "hp": 340})
+    )
+    respx.get(f"{PRI}/api/v1/cards/sv05-012/prices").mock(return_value=httpx.Response(200, json={"markets": []}))
+    with make_client(rec) as c:
+        body = post(c, png_bytes()).json()
+    assert body["card"]["id"] == "sv05-012"
+    assert body["recognition"]["hp_verified"] is True
+    assert body["recognition"]["detected_hp"] == 340
+    # Nombre parcial ('Torterra' vs 'Torterra ex') + PS: 1 - 0.4 x 0.4 = 0.84
+    assert body["recognition"]["confidence"] == 0.84
+
+
+@respx.mock
+def test_scan_falls_back_to_name_when_hp_matches_nothing():
+    rec = Recognition(name="Dialga", number=None, confidence=0.8, card_detected=True, hp=350, hp_confidence=0.67)
+
+    def search(request):
+        if request.url.params.get("hp"):
+            return httpx.Response(200, json={"results": []})
+        return httpx.Response(200, json={"results": [{"id": "dp1-1", "number": "1"}]})
+
+    respx.get(f"{CAT}/api/v1/cards").mock(side_effect=search)
+    respx.get(f"{CAT}/api/v1/cards/dp1-1").mock(return_value=httpx.Response(200, json={"id": "dp1-1", "name": "Dialga", "hp": 90}))
+    respx.get(f"{PRI}/api/v1/cards/dp1-1/prices").mock(return_value=httpx.Response(200, json={"markets": []}))
+    with make_client(rec) as c:
+        body = post(c, png_bytes()).json()
+    assert body["card"]["id"] == "dp1-1"
+    assert body["recognition"]["hp_verified"] is False
+
+
+def test_final_confidence_with_hp():
+    assert final_confidence(0.6, False, name_exact=True, hp_verified=True) == 0.94
+    assert final_confidence(0.6, False, name_exact=False, hp_verified=True) == 0.84
+    assert final_confidence(0.6, False, name_exact=False, hp_verified=False) == 0.76
+
+
 @respx.mock
 def test_scan_drops_trailing_noise_word_when_searching():
     noisy = Recognition(name="Dialga Fo", number=None, confidence=0.80, card_detected=True)

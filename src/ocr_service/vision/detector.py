@@ -137,6 +137,7 @@ NAME_WINDOWS = (
 )
 NUMBER_WINDOW = (0.86, 0.99, 0.0, 1.0)
 NUMBER_CORNER = (0.92, 0.99, 0.0, 0.5)  # esquina inferior izquierda (cartas recientes)
+HP_WINDOW = (0.01, 0.10, 0.55, 0.97)  # esquina superior derecha: 'PS 120' + símbolo de tipo
 
 
 def _crop(card: np.ndarray, window: tuple[float, float, float, float]) -> np.ndarray:
@@ -147,6 +148,10 @@ def _crop(card: np.ndarray, window: tuple[float, float, float, float]) -> np.nda
 
 def name_regions(card: np.ndarray) -> list[np.ndarray]:
     return [_crop(card, win) for win in NAME_WINDOWS]
+
+
+def hp_region(card: np.ndarray) -> np.ndarray:
+    return _crop(card, HP_WINDOW)
 
 
 def number_regions(card: np.ndarray) -> list[np.ndarray]:
