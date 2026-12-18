@@ -37,7 +37,6 @@ NOT_NAME = {"BASIC", "BÁSICO", "BASICO", "STAGE", "FASE", "ETAPA", "PS", "HP", 
 NAME_TOKEN = re.compile(r"^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ'.\-]{2,}$")
 _STRIP = " .,:;|=_-—~*‘’“”'\"«»()[]{}!¡?¿"
 MIN_WORD_CONF = 0.30  # Tesseract da confianzas bajas en fotos borrosas aunque lea bien
-MIN_HP_VOTES = 2  # lecturas que deben coincidir para usar los PS
 PAGE_HIT_CONF = 0.6  # confianza mínima de una especie encontrada en la foto completa
 NEXT_WORD_CONF = 0.6  # palabras después de la primera ('ex', 'V', 'Mime') necesitan más confianza
 
@@ -68,8 +67,9 @@ def _words(image: np.ndarray, lang: str, psm: int) -> list[tuple[str, float]]:
     ]
 
 
-def _boxes(image: np.ndarray, lang: str, psm: int) -> list[tuple[str, float, int]]:
-    """Como _words, pero con la altura de cada palabra (el nombre es el texto más grande)."""
+def _boxes(image: np.ndarray, lang: str, psm: int) -> list[tuple[str, float, int, int, int, int]]:
+    """Como _words, pero con la caja de cada palabra: (texto, confianza, alto, x, y, ancho).
+    El nombre es el texto más grande y los PS están en su mismo renglón."""
     try:
         data = pytesseract.image_to_data(
             image, lang=lang, config=f"--psm {psm}", output_type=pytesseract.Output.DICT
@@ -78,13 +78,15 @@ def _boxes(image: np.ndarray, lang: str, psm: int) -> list[tuple[str, float, int
         logger.warning("Tesseract falló en la lectura de página: %s", exc)
         return []
     return [
-        (t.strip(), float(c) / 100, int(h))
-        for t, c, h in zip(data["text"], data["conf"], data["height"])
+        (t.strip(), float(c) / 100, int(h), int(x), int(y), int(w))
+        for t, c, h, x, y, w in zip(
+            data["text"], data["conf"], data["height"], data["left"], data["top"], data["width"]
+        )
         if t.strip() and float(c) >= 0
     ]
 
 
-def page_hits(words: list[tuple[str, float, int]]) -> list[tuple[str, float, float]]:
+def page_hits(words: list[tuple]) -> list[tuple[str, float, float]]:
     """Especies encontradas en el texto de toda la foto: (especie, confianza, puntaje).
 
     El nombre de la carta es el texto más grande que corresponde a una especie, así que
@@ -92,7 +94,7 @@ def page_hits(words: list[tuple[str, float, int]]) -> list[tuple[str, float, flo
     especies mucho más pequeñas que la mayor (p. ej. 'Evoluciona de Rockruff').
     """
     hits: dict[str, tuple[float, float]] = {}
-    for text, conf, height in words:
+    for text, conf, height, *_ in words:
         species, ratio = snap(text.strip(_STRIP))
         if species is None:
             continue
@@ -183,37 +185,78 @@ def _clean_prefix(part: str) -> str:
     return f"{known}{digits}" if known else digits
 
 
+# Letras que el OCR confunde con dígitos dentro de un número ('3A0' -> '340').
+_DIGIT_FIX = str.maketrans({"A": "4", "O": "0", "o": "0", "D": "0", "l": "1", "I": "1", "|": "1"})
+
+
+def _valid_hp(digits: str) -> bool:
+    return not digits.startswith("0") and digits.endswith("0") and 30 <= int(digits) <= 400
+
+
 def hp_values(text: str) -> list[int]:
-    """PS posibles en un texto: múltiplos de 10 entre 30 y 400.
+    """PS posibles en un texto: múltiplos de 10 entre 30 y 400, del más al menos probable.
 
     El símbolo de tipo pegado al número se lee como un dígito más ('1409', '3402',
-    '908'), por eso se prueban los primeros 3 y 2 dígitos de cada número.
+    '4220') y a veces el número se parte ('1 30'). Se prueba, en orden: los primeros
+    3 dígitos, cualquier grupo de 3 dígitos y, al final, grupos de 2 dígitos.
     """
-    values = []
-    for digits in re.findall(r"\d+", text):
-        for size in (3, 2):
-            value = int(digits[:size]) if len(digits) >= size else 0
-            if digits[:size].endswith("0") and 30 <= value <= 400:
-                values.append(value)
-                break
+    tokens = [t.translate(_DIGIT_FIX) if any(c.isdigit() for c in t) else t for t in text.split()]
+    runs: list[str] = []
+    for token in tokens:
+        digits = "".join(re.findall(r"\d+", token))
+        if not digits:
+            continue
+        if runs and len(runs[-1]) == 1 and len(digits) <= 2:  # '1' '30' -> '130'
+            runs[-1] += digits
+        else:
+            runs.append(digits)
+    values: list[int] = []
+    for digits in runs:
+        if digits.startswith("0"):  # '060/165' es un número de colección, no PS
+            continue
+        options = [digits[:3]] + [digits[i : i + 3] for i in range(1, len(digits) - 2)]
+        options += [digits[i : i + 2] for i in range(len(digits) - 1)]
+        found = next((int(o) for o in options if len(o) >= 2 and _valid_hp(o)), None)
+        if found:
+            values.append(found)
     return values
 
 
-def pick_hp(reads: list[list[tuple[str, float]]]) -> tuple[int | None, float]:
-    """PS por votación entre las lecturas de la esquina (una por preprocesado y modo).
+def hp_rows(pages: list[list[tuple]], species: str) -> list[str]:
+    """Texto a la derecha del nombre, en el mismo renglón ('Lycanroc  PS 120 (tipo)').
 
-    La confianza es la fracción de lecturas que coinciden (máximo 1.0 con 3 votos).
+    Los PS van en el mismo renglón que el nombre y con letra de tamaño parecido, así
+    que se ubican por posición aunque el contorno de la carta no se haya detectado.
     """
+    rows = []
+    for words in pages:
+        names = [w for w in words if snap(w[0].strip(_STRIP))[0] == species]
+        for _, _, height, left, top, width in names:
+            center = top + height / 2
+            right = [
+                w for w in words
+                if left + width < w[3] < left + width + 12 * height and abs(w[4] + w[2] / 2 - center) < 0.9 * height
+            ]
+            rows.append(" ".join(w[0] for w in sorted(right, key=lambda w: w[3])))
+    return rows
+
+
+def pick_hp(window_reads: list[list[tuple[str, float]]], rows: list[str] | None = None) -> tuple[int | None, float]:
+    """PS por votación: cada renglón junto al nombre vale 2 votos y cada lectura de la
+    esquina superior derecha, 1. Basta una lectura legible; si dos valores empatan,
+    gana el de 3 dígitos. La confianza es min(1, votos / 3)."""
     votes: Counter[int] = Counter()
-    for words in reads:
+    for text in rows or []:
+        found = hp_values(text)
+        if found:
+            votes[found[0]] += 2
+    for words in window_reads:
         found = hp_values(" ".join(text for text, _ in words))
         if found:
             votes[found[0]] += 1
     if not votes:
         return None, 0.0
-    (hp, count), *rest = votes.most_common()
-    if count < MIN_HP_VOTES or (rest and rest[0][1] == count):  # un solo voto o empate: no es confiable
-        return None, 0.0
+    hp, count = max(votes.items(), key=lambda item: (item[1], item[0] >= 100))
     return hp, round(min(1.0, count / 3), 2)
 
 
@@ -313,26 +356,26 @@ class TesseractReader:
         ]
         page_jobs = self._page_jobs(image, scored[0][1])
         results: list[Recognition] = []
-        photo_hp: tuple[int | None, float] = (None, 0.0)
-        for detected, name_jobs, number_jobs, hp_jobs in deep:
-            hp, hp_conf = pick_hp([job.result() for job in hp_jobs])
-            if hp and hp_conf > photo_hp[1]:
-                photo_hp = (hp, hp_conf)
+        window_hp_reads = [job.result() for _, _, _, hp_jobs in deep for job in hp_jobs]
+        for detected, name_jobs, number_jobs, _ in deep:
             name, name_conf = self._best_name(name_jobs)
             if not name or any(r.name.lower() == name.lower() for r in results):
                 continue
             number, number_conf = self._best_number(number_jobs)
             # El nombre identifica la carta; el número y los PS solo la desambiguan y se
             # verifican después contra el catálogo, por eso no entran en esta confianza.
-            results.append(
-                Recognition(name, number, round(name_conf, 2), detected, round(number_conf, 2), hp, hp_conf)
-            )
+            results.append(Recognition(name, number, round(name_conf, 2), detected, round(number_conf, 2)))
 
-        page_words = [word for job in page_jobs for word in job.result()]
-        page_number, page_number_conf = pick_number([(t, c) for t, c, _ in page_words])
+        pages = [job.result() for job in page_jobs]
+        page_words = [word for page in pages for word in page]
+        page_number, page_number_conf = pick_number([(w[0], w[1]) for w in page_words])
         results = with_species(results, page_hits(page_words), page_number, page_number_conf)
-        if photo_hp[0]:  # los PS son de la foto: valen para cualquier lectura del nombre
-            results = [r if r.hp else replace(r, hp=photo_hp[0], hp_confidence=photo_hp[1]) for r in results]
+        # Los PS son de la foto: se leen una vez y valen para cualquier lectura del nombre.
+        rows = hp_rows(pages, results[0].name.split()[0]) if results else []
+        hp, hp_conf = pick_hp(window_hp_reads, rows)
+        logger.info("OCR PS: renglón=%s -> %s (%.2f)", rows, hp, hp_conf)
+        if hp:
+            results = [replace(r, hp=hp, hp_confidence=hp_conf) for r in results]
         logger.info("OCR candidatos: %s (%.1f s)", results, time.perf_counter() - start)
         return results
 

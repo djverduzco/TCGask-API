@@ -45,6 +45,10 @@ class InternalClient:
             raise ApiError(502, "upstream_error", "El catálogo respondió con error.")
         return resp.json()
 
+    async def get_set(self, set_id: str, lang: str, headers: dict) -> dict | None:
+        resp = await self._get(f"{self.catalog_url}/api/v1/sets/{set_id}", {"lang": lang}, headers)
+        return resp.json() if resp.status_code == 200 else None
+
     async def get_prices(self, card_id: str, headers: dict) -> dict | None:
         try:
             resp = await self._get(f"{self.prices_url}/api/v1/cards/{card_id}/prices", {}, headers)

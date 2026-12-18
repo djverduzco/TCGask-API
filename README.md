@@ -241,11 +241,15 @@ alembic revision --autogenerate -m "descripcion"       # nueva migración tras c
 4. `confidence = 1 − (1 − OCR) × (1 − verificación)`, donde la verificación vale 0.90 si el número leído
    coincide con el de la carta encontrada; si no, 0.85 si coinciden el nombre exacto y los PS, 0.75 si solo el
    nombre exacto, 0.60 si coinciden los PS con un nombre parcial y 0.40 si solo coincide el nombre en parte.
-   Los PS (puntos de vida, esquina superior derecha) se leen por votación entre 6 lecturas y se usan solo si al
-   menos 2 coinciden. Cuando el número no se puede leer, la búsqueda se hace con nombre + PS para elegir la
-   versión correcta (p. ej. Torterra de 340 PS es la Torterra ex).
+   Los PS (puntos de vida) se leen en el mismo renglón que el nombre (por posición, aunque el contorno de la carta
+   no se detecte) y en la esquina superior derecha, y se decide por votación; solo se omiten si son ilegibles.
+   Cuando el número no se puede leer, la búsqueda se hace con nombre + PS para elegir la versión correcta
+   (p. ej. Torterra de 340 PS es la Torterra ex). Si aun así hay varias versiones, se usa el total de la
+   expansión leído en el número (`4/167` → la expansión de 167 cartas) aunque el número local sea ilegible.
    Así, un nombre leído con poca confianza (foto borrosa) que existe tal cual en el catálogo sí pasa.
    Si el catálogo no encuentra el nombre, se reintenta quitando palabras del final ("Dialga Fo" → "Dialga").
+5. Si la foto es el **reverso** de la carta (azul con el logotipo amarillo y sin nombre legible), la respuesta es
+   422 `card_back` con un mensaje para fotografiar el frente.
 
 Si el OCR no llega a 0.35 (`MIN_OCR_CONFIDENCE`) o la confianza final no llega a 0.70 (`CONFIDENCE_THRESHOLD`),
 la respuesta es 422 `low_confidence`. La respuesta incluye `ocr_confidence`, `number_verified`, `hp_verified` y `detected_hp` para depurar.
