@@ -37,6 +37,7 @@ NOT_NAME = {"BASIC", "BÁSICO", "BASICO", "STAGE", "FASE", "ETAPA", "PS", "HP", 
 NAME_TOKEN = re.compile(r"^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ'.\-]{2,}$")
 _STRIP = " .,:;|=_-—~*‘’“”'\"«»()[]{}!¡?¿"
 MIN_WORD_CONF = 0.30  # Tesseract da confianzas bajas en fotos borrosas aunque lea bien
+MIN_HP_VOTES = 2  # un renglón junto al nombre (2 votos) o dos lecturas de la esquina
 PAGE_HIT_CONF = 0.6  # confianza mínima de una especie encontrada en la foto completa
 NEXT_WORD_CONF = 0.6  # palabras después de la primera ('ex', 'V', 'Mime') necesitan más confianza
 
@@ -243,7 +244,7 @@ def hp_rows(pages: list[list[tuple]], species: str) -> list[str]:
 
 def pick_hp(window_reads: list[list[tuple[str, float]]], rows: list[str] | None = None) -> tuple[int | None, float]:
     """PS por votación: cada renglón junto al nombre vale 2 votos y cada lectura de la
-    esquina superior derecha, 1. Basta una lectura legible; si dos valores empatan,
+    esquina superior derecha, 1. Se necesitan 2 votos; si dos valores empatan,
     gana el de 3 dígitos. La confianza es min(1, votos / 3)."""
     votes: Counter[int] = Counter()
     for text in rows or []:
@@ -257,6 +258,8 @@ def pick_hp(window_reads: list[list[tuple[str, float]]], rows: list[str] | None 
     if not votes:
         return None, 0.0
     hp, count = max(votes.items(), key=lambda item: (item[1], item[0] >= 100))
+    if count < MIN_HP_VOTES:  # una sola lectura de la esquina no basta (p. ej. 190 por 110)
+        return None, 0.0
     return hp, round(min(1.0, count / 3), 2)
 
 

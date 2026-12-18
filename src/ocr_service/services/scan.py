@@ -54,6 +54,15 @@ def set_total(number: str | None) -> int | None:
     return int(total) if total.isdigit() and int(total) >= 10 else None
 
 
+def same_card(name: str, results: list[dict]) -> list[dict]:
+    """Solo resultados que contienen la palabra leída completa.
+
+    TCGdex busca por subcadena: 'era' (ruido del OCR) encuentra 'Gerania' y la
+    confianza del OCR bastaba para aceptarla. 'Torterra' sí vale para 'Torterra ex'."""
+    word = name.split()[0].lower()
+    return [r for r in results if not r.get("name") or word in r["name"].lower().split()]
+
+
 def final_confidence(
     ocr_confidence: float, number_verified: bool, name_exact: bool = False, hp_verified: bool = False
 ) -> float:
@@ -84,7 +93,10 @@ class ScanService:
             candidates = [await run_in_threadpool(self.reader.read, image)]
         # Si no se leyó el nombre de ningún Pokémon, puede ser el reverso de la carta:
         # se avisa en lugar de buscar texto suelto ('ADA') en el catálogo.
-        if not any(r.name and snap(r.name.split()[0])[1] == 1.0 for r in candidates):
+        # Solo sin nombre ni número: una carta de frente con fondo azul no es un reverso.
+        if not any(r.name and snap(r.name.split()[0])[1] == 1.0 for r in candidates) and not any(
+            r.number for r in candidates
+        ):
             if await run_in_threadpool(looks_like_back, image):
                 raise ApiError(
                     422, "card_back", "La foto muestra el reverso de la carta. Fotografíe el frente, donde está el nombre."
@@ -113,7 +125,7 @@ class ScanService:
         #    (p. ej. una expansión reciente que aún no existe en español).
         if number:
             for current in langs:
-                results = await self.client.search_cards(name, number, current, headers)
+                results = same_card(name, await self.client.search_cards(name, number, current, headers))
                 if results:
                     card = await self.client.get_card(results[0]["id"], current, headers)
                     return card, True, bool(hp and card and card.get("hp") == hp)
@@ -122,7 +134,7 @@ class ScanService:
         wanted = local_number(number)
         for with_hp in ([hp, None] if hp else [None]):
             for current in langs:
-                results = await self.client.search_cards(name, None, current, headers, hp=with_hp)
+                results = same_card(name, await self.client.search_cards(name, None, current, headers, hp=with_hp))
                 if results:
                     chosen = next((r for r in results if wanted and local_number(r.get("number")) == wanted), None)
                     if chosen is None:

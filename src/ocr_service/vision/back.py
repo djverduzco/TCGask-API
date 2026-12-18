@@ -10,8 +10,8 @@ import numpy as np
 
 from .detector import card_candidates
 
-MIN_BLUE = 0.35  # fracción de la carta en azul saturado
-MIN_YELLOW = 0.04  # fracción en amarillo (logotipo)
+MIN_BLUE = 0.45  # fracción de la carta en azul saturado
+MIN_YELLOW = 0.05  # fracción en amarillo (logotipo)
 
 
 def color_fractions(image: np.ndarray) -> tuple[float, float]:

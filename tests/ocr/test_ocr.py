@@ -288,7 +288,8 @@ def test_hp_values_ignore_type_symbol_read_as_digit():
     assert hp_values(".908") == [90]
     assert hp_values("060") == []  # no empieza con cero
     # Un renglón junto al nombre vale 2 votos; una lectura de la esquina, 1.
-    assert pick_hp([[("120", 0.9)]]) == (120, 0.33)  # basta una lectura legible
+    assert pick_hp([[("120", 0.9)]]) == (None, 0.0)  # una sola lectura de la esquina no basta
+    assert pick_hp([[("120", 0.9)], [("1209", 0.6)]]) == (120, 0.67)
     assert pick_hp([[("60", 0.9)]], rows=["» 120 $8"]) == (120, 0.67)
     assert pick_hp([[("340", 0.9)], [("A340", 0.8)], [("43409", 0.5)]]) == (340, 1.0)
     assert pick_hp([], rows=[]) == (None, 0.0)
@@ -327,8 +328,8 @@ def test_scan_uses_set_total_when_local_number_is_unreadable():
         return httpx.Response(
             200,
             json={"results": [
-                {"id": "sv06.5-013", "set_id": "sv06.5", "number": "013"},
-                {"id": "sv06-024", "set_id": "sv06", "number": "024"},
+                {"id": "sv06.5-013", "set_id": "sv06.5", "number": "013", "name": "Ogerpon ex"},
+                {"id": "sv06-024", "set_id": "sv06", "number": "024", "name": "Ogerpon Máscara Turquesa"},
             ]},
         )
 
@@ -342,6 +343,18 @@ def test_scan_uses_set_total_when_local_number_is_unreadable():
     with make_client(rec) as c:
         body = post(c, png_bytes()).json()
     assert body["card"]["id"] == "sv06-024"
+
+
+@respx.mock
+def test_scan_ignores_cards_that_only_contain_the_text():
+    """'era' (ruido) no debe identificar 'Gerania': la palabra leída tiene que estar completa."""
+    rec = Recognition(name="era", number="2/162", confidence=0.9, card_detected=True)
+    respx.get(f"{CAT}/api/v1/cards").mock(
+        return_value=httpx.Response(200, json={"results": [{"id": "xy8-148", "set_id": "xy8", "number": "148", "name": "Gerania"}]})
+    )
+    with make_client(rec) as c:
+        resp = post(c, png_bytes())
+    assert resp.status_code == 404
 
 
 def test_card_back_is_detected_by_color():
