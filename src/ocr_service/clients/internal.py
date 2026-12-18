@@ -20,10 +20,14 @@ class InternalClient:
         except httpx.HTTPError as exc:
             raise ApiError(503, "service_unavailable", "Un servicio interno no está disponible.") from exc
 
-    async def search_cards(self, name: str, number: str | None, lang: str, headers: dict) -> list[dict]:
+    async def search_cards(
+        self, name: str, number: str | None, lang: str, headers: dict, hp: int | None = None
+    ) -> list[dict]:
         params = {"name": name[:50], "lang": lang, "limit": 10}
         if number:
             params["number"] = number
+        if hp:
+            params["hp"] = hp
         resp = await self._get(f"{self.catalog_url}/api/v1/cards", params, headers)
         if resp.status_code == 504:
             raise ApiError(504, "upstream_timeout", "TCGdex no respondió a tiempo.")

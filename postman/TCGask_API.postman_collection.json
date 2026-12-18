@@ -372,6 +372,59 @@
           }
         },
         {
+          "name": "Buscar por nombre y PS",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Código 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Respuesta paginada', () => {",
+                  "  const b = pm.response.json();",
+                  "  pm.expect(b).to.include.keys('page', 'limit', 'total', 'results');",
+                  "  pm.expect(b.results).to.be.an('array');",
+                  "  pm.expect(b.results.length).to.be.at.most(b.limit);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{apiKey}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/cards?name=charizard&hp=120&lang=en",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "cards"
+              ],
+              "query": [
+                {
+                  "key": "name",
+                  "value": "charizard"
+                },
+                {
+                  "key": "hp",
+                  "value": "120"
+                },
+                {
+                  "key": "lang",
+                  "value": "en"
+                }
+              ]
+            },
+            "description": "Filtra por puntos de vida exactos. El escaneo lo usa para elegir la versión cuando no lee el número."
+          }
+        },
+        {
           "name": "Buscar dentro de una expansión",
           "event": [
             {
@@ -724,6 +777,7 @@
                   "pm.test('Cada ataque tiene nombre', () => (card.attacks || []).forEach((a, i) => pm.expect(a.name, `ataque ${i}`).to.be.a('string').and.not.empty));",
                   "pm.test('Confianza >= 0.80', () => pm.expect(rec.confidence).to.be.at.least(0.8));",
                   "if (rec.number_verified === false) { console.warn(`Número no verificado: leído ${rec.detected_number}, carta ${card.number}`); }",
+                  "if (rec.detected_hp) { pm.test('Los PS leídos coinciden con la carta', () => pm.expect(rec.hp_verified, `leído ${rec.detected_hp}, carta ${card.hp}`).to.be.true); }",
                   "const ms = pm.response.responseTime;",
                   "if (b.timings) { console.log('Tiempos por etapa (ms):', JSON.stringify(b.timings), 'total:', ms); }",
                   "if (ms > 5000) { console.warn(`Escaneo lento: ${ms} ms`); }",

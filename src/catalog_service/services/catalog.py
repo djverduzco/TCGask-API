@@ -91,6 +91,7 @@ class CatalogService:
         lang: str,
         page: int,
         limit: int,
+        hp: int | None = None,
     ) -> dict:
         if not name and not set_id:
             raise ApiError(400, "invalid_request", "Indique al menos name o set para buscar.")
@@ -102,10 +103,15 @@ class CatalogService:
                 needle = name.lower()
                 cards = [c for c in cards if needle in (c["name"] or "").lower()]
         else:
-            async def fetch():
-                return await self.tcgdex.get(lang, "cards", params={"name": name}) or []
+            params = {"name": name}
+            if hp:  # filtro exacto de TCGdex (los resultados no traen los PS)
+                params["hp"] = f"eq:{hp}"
 
-            data, _, _ = await self._cached(f"catalog:{lang}:search:{name.lower()}", fetch)
+            async def fetch():
+                return await self.tcgdex.get(lang, "cards", params=params) or []
+
+            suffix = f":hp{hp}" if hp else ""
+            data, _, _ = await self._cached(f"catalog:{lang}:search:{name.lower()}{suffix}", fetch)
             cards = [map_card_summary(c) for c in data]
 
         if number:

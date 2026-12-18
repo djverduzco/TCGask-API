@@ -8,9 +8,11 @@ class RecognitionInfo(BaseModel):
     ocr_confidence: float
     number_verified: bool
     name_exact: bool
+    hp_verified: bool = False  # los PS leídos coinciden con los de la carta
     method: str = "ocr"
     detected_name: str | None
     detected_number: str | None
+    detected_hp: int | None = None
     card_detected: bool
 
 
